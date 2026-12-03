@@ -13,7 +13,16 @@
 //!   picks the shift at which the most "informative" pixels match. It works even with parts of the
 //!   area standing still (a fixed sidebar, a fixed wallpaper behind the content) and tolerates
 //!   small color differences.
+//! * **Color comparison** ([`color_shift`]): when no pixels match closely enough, because the
+//!   content is shown at a display scale other than 100% and moved by a fraction of a pixel, the
+//!   shift with the smallest color difference at the edges wins, to a fraction of a pixel.
+//!
+//! Voting and the color comparison only accept a shift that fits clearly better than any other
+//! ([`AMBIGUITY`]): content that repeats, like lines of text, can otherwise seem to fit shots that
+//! don't overlap at all. Elements floating over the scrolling content (a chat button) are found and
+//! painted over with the content once a later shot shows it ([`floating_boxes`]).
 
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -39,6 +48,24 @@ const NOTCHES_PER_EVENT: i32 = 3;
 /// Maximum difference per color channel for two pixels to count as equal in the tolerant comparison
 /// (antialiasing and compression change 1 or 2 levels).
 const COLOR_TOLERANCE: i16 = 2;
+/// How much better than any clearly different shift the chosen one has to fit, in the pixel vote
+/// and in the color comparison. Content that repeats (lines of text, table rows) fits well at
+/// several shifts, and picking one of them would be a guess.
+const AMBIGUITY: f64 = 2.0;
+/// Smallest color step between neighbors along the axis (summed over the channels) for a pixel to
+/// count as an edge in the color comparison.
+const EDGE_STEP: i32 = 48;
+/// Fewest edge pixels the color comparison needs to decide anything, and most it looks at (spread
+/// evenly over the strips), which bounds its cost on large, busy areas.
+const MIN_EDGES: usize = 64;
+const MAX_EDGES: usize = 2048;
+/// Edges the color comparison tries every shift on before looking closer at the best ones.
+const SCAN_EDGES: usize = 384;
+/// Largest mean difference per channel, and largest typical tint (median signed difference),
+/// accepted from the color comparison: rescaled content differs a little at the edges, other
+/// content (or the same picture with its colors changed) a lot.
+const MAX_COLOR_ERROR: f64 = 24.0;
+const MAX_TINT: f64 = 6.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Direction {
@@ -246,6 +273,8 @@ fn estimate_shift(prev: &[Vec<Rgb>], next: &[Vec<Rgb>], allow_backward: bool) ->
     let min_overlap = (len / 8).max(12) as i64;
     let max_shift = len as i64 - min_overlap;
     let mut best: Option<(u32, i64)> = None; // (informative pixels that matched, shift)
+    // (shift, informative pixels that matched, informative pixels compared) for every shift.
+    let mut votes: Vec<(i64, u32, u32)> = Vec::with_capacity(2 * max_shift as usize);
     // In order of increasing |d|: on a tie, the smallest motion wins.
     for magnitude in 1..=max_shift {
         for d in [magnitude, -magnitude] {
@@ -266,13 +295,296 @@ fn estimate_shift(prev: &[Vec<Rgb>], next: &[Vec<Rgb>], allow_backward: bool) ->
                     }
                 }
             }
+            votes.push((d, score, possible));
             // At least a third of the available evidence has to agree.
             if score >= 24 && score * 3 >= possible && best.is_none_or(|(b, _)| score > b) {
                 best = Some((score, d));
             }
         }
     }
-    best.map(|(_, d)| d)
+    let (_, d) = best?;
+    let share = |&(_, score, possible): &(i64, u32, u32)| score as f64 / possible.max(1) as f64;
+    let best_share = votes.iter().find(|v| v.0 == d).map_or(0.0, share);
+    let rival = votes.iter().filter(|v| (v.0 - d).abs() >= 3 && v.1 >= 24).map(share).fold(0.0, f64::max);
+    (best_share >= rival * AMBIGUITY).then_some(d)
+}
+
+/// Pixels of the strips in `next`, (strip, index), that differ from a neighbor along the axis by
+/// at least [`EDGE_STEP`], at most [`MAX_EDGES`] of them. Plain areas look the same at any shift,
+/// so only these are compared.
+fn edge_samples(next: &[Vec<Rgb>], moving: &[usize]) -> Vec<(usize, usize)> {
+    let step = |a: Rgb, b: Rgb| (0..3).map(|c| (a[c] as i32 - b[c] as i32).abs()).sum::<i32>();
+    let mut out = Vec::new();
+    for &k in moving {
+        let line = &next[k];
+        for i in 1..line.len().saturating_sub(1) {
+            if step(line[i], line[i - 1]).max(step(line[i], line[i + 1])) >= EDGE_STEP {
+                out.push((k, i));
+            }
+        }
+    }
+    let every = out.len().div_ceil(MAX_EDGES).max(1);
+    out.into_iter().step_by(every).collect()
+}
+
+/// The strips blurred a little along their length (1-2-1), so that reading between two pixels
+/// comes closer to how the content looks moved by a fraction of a pixel.
+fn softened(lines: &[Vec<Rgb>]) -> Vec<Vec<Rgb>> {
+    lines
+        .iter()
+        .map(|l| {
+            (0..l.len())
+                .map(|i| {
+                    let (a, b, c) = (l[i.saturating_sub(1)], l[i], l[(i + 1).min(l.len() - 1)]);
+                    [0, 1, 2].map(|k| ((a[k] as u16 + 2 * b[k] as u16 + c[k] as u16 + 2) / 4) as u8)
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// Steps per pixel at which the color comparison tries shifts. Between two pixels, `prev` is read
+/// as a weighted average of both.
+const SUBSTEPS: i64 = 4;
+
+/// `line` read at `i` + `q` / [`SUBSTEPS`], times [`SUBSTEPS`]; `None` outside of it.
+fn read_between(line: &[Rgb], i: i64, q: i64) -> Option<[i64; 3]> {
+    let (j, part) = (i + q.div_euclid(SUBSTEPS), q.rem_euclid(SUBSTEPS));
+    let k = j + (part > 0) as i64;
+    if j < 0 || k >= line.len() as i64 {
+        return None;
+    }
+    let (a, b) = (line[j as usize], line[k as usize]);
+    Some([0, 1, 2].map(|c| (SUBSTEPS - part) * a[c] as i64 + part * b[c] as i64))
+}
+
+/// How far the edge samples of `next` are from `prev` shifted by `q` / [`SUBSTEPS`] pixels.
+struct ColorFit {
+    /// Mean difference per channel.
+    error: f64,
+    /// Samples that exactly matched.
+    exact: usize,
+    compared: usize,
+}
+
+fn color_fit(prev: &[Vec<Rgb>], next: &[Vec<Rgb>], samples: &[(usize, usize)], q: i64) -> ColorFit {
+    let (mut sum, mut exact, mut compared) = (0i64, 0, 0);
+    for &(k, i) in samples {
+        let Some(p) = read_between(&prev[k], i as i64, q) else { continue };
+        let n = next[k][i];
+        let diff: i64 = (0..3).map(|c| (SUBSTEPS * n[c] as i64 - p[c]).abs()).sum();
+        sum += diff;
+        exact += (diff == 0) as usize;
+        compared += 1;
+    }
+    ColorFit { error: sum as f64 / ((SUBSTEPS * 3) as f64 * compared.max(1) as f64), exact, compared }
+}
+
+/// Median signed difference per channel between `next` and `prev` shifted by `q` / [`SUBSTEPS`]
+/// pixels, over every pixel of the strips in `moving`: how much the whole shot is tinted (a hover
+/// effect, a different picture) rather than only rescaled, which changes edges but leaves plain
+/// areas as they were. The median ignores a few spots that differ (a floating button).
+fn tint(prev: &[Vec<Rgb>], next: &[Vec<Rgb>], moving: &[usize], q: i64) -> [f64; 3] {
+    let mut signed: [Vec<i16>; 3] = Default::default();
+    for &k in moving {
+        for (i, n) in next[k].iter().enumerate() {
+            if let Some(p) = read_between(&prev[k], i as i64, q) {
+                for c in 0..3 {
+                    signed[c].push((SUBSTEPS * n[c] as i64 - p[c]) as i16);
+                }
+            }
+        }
+    }
+    signed.map(|mut v| {
+        let mid = v.len() / 2;
+        if v.is_empty() { 0.0 } else { *v.select_nth_unstable(mid).1 as f64 / SUBSTEPS as f64 }
+    })
+}
+
+/// Fraction of a step to add to the best of three evenly spaced fits so it lands where the
+/// differences would be smallest (they grow about linearly on both sides of the true shift).
+fn between_fits(before: f64, at: f64, after: f64) -> f64 {
+    let rise = before.max(after) - at;
+    if rise <= 0.0 { 0.0 } else { ((before - after) / (2.0 * rise)).clamp(-0.5, 0.5) }
+}
+
+/// The shift `d` found by [`estimate_shift`], to a fraction of a pixel: content shown at a display
+/// scale other than 100% can move by part of a pixel, and those parts add up over the shots.
+fn refine_shift(prev: &[Vec<Rgb>], next: &[Vec<Rgb>], d: i64) -> f64 {
+    let (prev, next) = (&softened(prev), &softened(next));
+    let moving: Vec<usize> = (0..prev.len()).filter(|&k| prev[k] != next[k]).collect();
+    let samples = edge_samples(next, &moving);
+    let at = color_fit(prev, next, &samples, SUBSTEPS * d);
+    // Content that moved by whole pixels matches exactly at most of its edges.
+    if samples.len() < MIN_EDGES || at.exact * 2 >= at.compared {
+        return d as f64;
+    }
+    // Up to half a pixel to each side.
+    let span = SUBSTEPS * d - SUBSTEPS / 2 - 1..=SUBSTEPS * d + SUBSTEPS / 2 + 1;
+    let fits: Vec<(i64, f64)> = span.map(|q| (q, color_fit(prev, next, &samples, q).error)).collect();
+    let best = (1..fits.len() - 1).min_by(|&a, &b| fits[a].1.total_cmp(&fits[b].1)).unwrap_or(fits.len() / 2);
+    let fraction = between_fits(fits[best - 1].1, fits[best].1, fits[best + 1].1);
+    (fits[best].0 as f64 + fraction) / SUBSTEPS as f64
+}
+
+/// Shift like [`estimate_shift`], to a fraction of a pixel, found by how little the colors differ
+/// rather than by pixels matching: content shown at a display scale other than 100% and moved by
+/// part of a pixel never matches exactly. Only edges are compared, at every quarter-pixel shift,
+/// and the best one has to clearly beat any shift 3 or more pixels away.
+///
+/// All shifts are tried on a few of the edges, then the most promising places again on all of them.
+fn color_shift(prev: &[Vec<Rgb>], next: &[Vec<Rgb>], allow_backward: bool) -> Option<f64> {
+    let (prev, next) = (&softened(prev), &softened(next));
+    let len = prev.first()?.len();
+    let moving: Vec<usize> = (0..prev.len()).filter(|&k| prev[k] != next[k]).collect();
+    if moving.is_empty() || len < 24 {
+        return None;
+    }
+    let samples = edge_samples(next, &moving);
+    if samples.len() < MIN_EDGES {
+        return None;
+    }
+    let max_q = SUBSTEPS * (len as i64 - (len / 8).max(12) as i64);
+    let few: Vec<(usize, usize)> = samples.iter().step_by(samples.len().div_ceil(SCAN_EDGES)).copied().collect();
+    let (min_few, min_all) = ((few.len() / 16).max(MIN_EDGES / 4), (samples.len() / 16).max(MIN_EDGES / 2));
+    // (shift in steps, mean difference over the few edges) at every shift of at least a pixel.
+    let mut scan: Vec<(i64, f64)> = Vec::with_capacity(2 * max_q as usize);
+    for magnitude in SUBSTEPS..=max_q {
+        for q in [magnitude, -magnitude] {
+            if q < 0 && !allow_backward {
+                continue;
+            }
+            let fit = color_fit(prev, next, &few, q);
+            if fit.compared >= min_few {
+                scan.push((q, fit.error));
+            }
+        }
+    }
+    scan.sort_by(|a, b| a.1.total_cmp(&b.1));
+    // The best few places at least 3 pixels apart, each with a step to either side.
+    let mut places: Vec<i64> = Vec::new();
+    for &(q, _) in &scan {
+        if places.len() == 4 {
+            break;
+        }
+        if places.iter().all(|p| (p - q).abs() >= 3 * SUBSTEPS) {
+            places.push(q);
+        }
+    }
+    let mut fits: Vec<(i64, f64)> = Vec::new();
+    for q in places.iter().flat_map(|&p| p - 2..=p + 2) {
+        let fit = color_fit(prev, next, &samples, q);
+        if fit.compared >= min_all && q.abs() >= SUBSTEPS && (q > 0 || allow_backward) {
+            fits.push((q, fit.error));
+        }
+    }
+    let &(q, error) = fits.iter().min_by(|a, b| a.1.total_cmp(&b.1))?;
+    let rival = fits.iter().filter(|f| (f.0 - q).abs() >= 3 * SUBSTEPS).map(|f| f.1).fold(f64::INFINITY, f64::min);
+    let tinted = tint(prev, next, &moving, q);
+    if error > MAX_COLOR_ERROR || error * AMBIGUITY > rival || tinted.iter().any(|t| t.abs() > MAX_TINT) {
+        return None;
+    }
+    let error_at = |q: i64| fits.iter().find(|f| f.0 == q).map_or(error, |f| f.1);
+    Some((q as f64 + between_fits(error_at(q - 1), error, error_at(q + 1))) / SUBSTEPS as f64)
+}
+
+/// Size of the squares [`floating_boxes`] works on.
+const FLOAT_CELL: usize = 8;
+
+/// Boxes (left, top, right, bottom) of the elements of `next` that stayed in place while the
+/// content under them scrolled `shift` rows (a chat button, a "back to top" bubble), within the
+/// rows `top..end` of the usable width.
+///
+/// A pixel gives one away when it is the same in both shots but isn't where the scrolled content
+/// would put it: `shift` rows further on in `prev`, nor back in `next`. Squares with a few such
+/// pixels are taken, then joined down a column across squares that didn't change at all (the plain
+/// inside of a button). A box that covers more than half the height is a fixed part of the layout
+/// (a sidebar), not a floating element.
+fn floating_boxes(prev: &RgbaImage, next: &RgbaImage, top: usize, end: usize, shift: f64) -> Vec<(usize, usize, usize, usize)> {
+    // Rescaled content shows up between two pixels, give or take a little.
+    const SLACK: i16 = 8;
+    let w = next.width() as usize;
+    let usable = usable_width(w);
+    if end < top + 4 * FLOAT_CELL || usable < 4 * FLOAT_CELL || prev.dimensions() != next.dimensions() {
+        return Vec::new();
+    }
+    let (cols, rows) = (usable.div_ceil(FLOAT_CELL), (end - top).div_ceil(FLOAT_CELL));
+    let (mut hits, mut changed) = (vec![0u16; cols * rows], vec![false; cols * rows]);
+    let (p, n) = (prev.as_raw().as_chunks::<4>().0, next.as_raw().as_chunks::<4>().0);
+    let d = shift.max(0.0).floor() as usize;
+    let between = |v: &[u8; 4], a: &[u8; 4], b: &[u8; 4]| {
+        (0..3).all(|c| (a[c].min(b[c]) as i16 - SLACK..=a[c].max(b[c]) as i16 + SLACK).contains(&(v[c] as i16)))
+    };
+    for y in top..end {
+        let row = y * w;
+        let cells = (y - top) / FLOAT_CELL * cols;
+        for x in (0..usable).step_by(2) {
+            let (a, b) = (&p[row + x], &n[row + x]);
+            let cell = cells + x / FLOAT_CELL;
+            if a != b {
+                changed[cell] = true;
+                continue;
+            }
+            // Both ways where both can be checked: plain background that happens to match in
+            // place would otherwise count next to a button, whose spot hides the content it is
+            // compared with one way.
+            let ahead = (y + d + 1 < end).then(|| !between(b, &p[row + d * w + x], &p[row + (d + 1) * w + x]));
+            let behind = (y > top + d).then(|| !between(a, &n[row - d * w + x], &n[row - (d + 1) * w + x]));
+            if (ahead.is_some() || behind.is_some()) && ahead != Some(false) && behind != Some(false) {
+                hits[cell] += 1;
+            }
+        }
+    }
+    let mut floating: Vec<bool> = hits.iter().map(|&h| h >= 3).collect();
+    for c in 0..cols {
+        let mut last: Option<usize> = None;
+        for r in 0..rows {
+            if floating[r * cols + c] {
+                if let Some(l) = last
+                    && (l + 1..r).all(|g| !changed[g * cols + c])
+                {
+                    (l + 1..r).for_each(|g| floating[g * cols + c] = true);
+                }
+                last = Some(r);
+            }
+        }
+    }
+    let mut boxes = Vec::new();
+    let mut seen = vec![false; cols * rows];
+    for start in 0..cols * rows {
+        if !floating[start] || seen[start] {
+            continue;
+        }
+        seen[start] = true;
+        let (mut c0, mut r0, mut c1, mut r1) = (cols, rows, 0, 0);
+        let mut stack = vec![start];
+        while let Some(i) = stack.pop() {
+            let (c, r) = (i % cols, i / cols);
+            (c0, r0, c1, r1) = (c0.min(c), r0.min(r), c1.max(c), r1.max(r));
+            for nr in r.saturating_sub(1)..(r + 2).min(rows) {
+                for nc in c.saturating_sub(1)..(c + 2).min(cols) {
+                    let j = nr * cols + nc;
+                    if floating[j] && !seen[j] {
+                        seen[j] = true;
+                        stack.push(j);
+                    }
+                }
+            }
+        }
+        if (r1 - r0 + 1) * 2 > rows {
+            continue;
+        }
+        // One square of margin for the button's edge and shadow; a box that reaches the strip left
+        // out on the right (the scroll bar) goes on to the edge.
+        let right = (c1 + 2) * FLOAT_CELL;
+        boxes.push((
+            c0.saturating_sub(1) * FLOAT_CELL,
+            top + r0.saturating_sub(1) * FLOAT_CELL,
+            if right >= usable { w } else { right },
+            (top + (r1 + 2) * FLOAT_CELL).min(end),
+        ));
+    }
+    boxes
 }
 
 #[derive(Debug, PartialEq)]
@@ -295,6 +607,12 @@ pub struct Stitcher {
     /// Whether the last shot was placed by whole rows ([`find_motion`]) rather than by pixel
     /// voting.
     exact: bool,
+    /// Fraction of a row the content moved beyond the whole rows used so far (see
+    /// [`refine_shift`]), carried to the next shot so it doesn't build up.
+    carry: f64,
+    /// Parts of rows of the image, (left, right) by row, that show a floating element (see
+    /// [`floating_boxes`]) and get the content painted over them once a later shot shows it.
+    covered: BTreeMap<usize, Vec<(usize, usize)>>,
 }
 
 impl Stitcher {
@@ -307,6 +625,8 @@ impl Stitcher {
             last: first.clone(),
             scrolling: first.height(),
             exact: true,
+            carry: 0.0,
+            covered: BTreeMap::new(),
         }
     }
 
@@ -321,24 +641,30 @@ impl Stitcher {
     }
 
     pub fn push(&mut self, next: &RgbaImage) -> Push {
-        self.push_with(next, Some(0))
+        self.push_with(next, true)
     }
 
-    /// Like [`Stitcher::push`], but pixel voting only places the shot when `vote_floor` allows it
-    /// and the shift found is at least that large. Pixel voting can settle on a wrong, short shift
-    /// when the shots don't overlap at all and the content repeats (lines of text), so it isn't
-    /// trusted after a large step or for much less movement than the step should have made.
-    fn push_with(&mut self, next: &RgbaImage, vote_floor: Option<usize>) -> Push {
+    /// Like [`Stitcher::push`], but only whole rows place the shot unless `vote` allows pixel voting
+    /// and the color comparison (not trusted after a large step, see [`Stepper::may_vote`]).
+    fn push_with(&mut self, next: &RgbaImage, vote: bool) -> Push {
         if next.width() != self.width || next.height() != self.frame_height {
             return Push::Lost;
         }
         let sigs = row_signatures(next);
         let mut exact = true;
+        let mut carry = self.carry;
+        // How far the content moved, to a fraction of a row.
+        let shift;
         let (top, bottom, offset) = match find_motion(&self.last_sigs, &sigs) {
             Motion::None => return Push::NoMovement,
-            Motion::Moved { top, bottom, offset } => (top, bottom, offset),
+            Motion::Moved { top, bottom, offset } => {
+                shift = offset as f64;
+                (top, bottom, offset)
+            }
             Motion::Lost => {
-                let Some(floor) = vote_floor else { return Push::Lost };
+                if !vote {
+                    return Push::Lost;
+                }
                 exact = false;
                 // The fixed edges (identical rows at the top and bottom) are left out of the vote.
                 let h = self.frame_height as usize;
@@ -347,24 +673,75 @@ impl Stitcher {
                     sample_lines(&self.last, true, top, h - bottom),
                     sample_lines(next, true, top, h - bottom),
                 );
-                match estimate_shift(&prev, &cur, false) {
-                    Some(offset) if offset as usize >= floor => (top, bottom, offset as usize),
-                    _ => return Push::Lost,
-                }
+                // When no pixels match closely enough (content shown rescaled), the colors decide.
+                shift = match estimate_shift(&prev, &cur, false) {
+                    Some(d) => refine_shift(&prev, &cur, d),
+                    None => match color_shift(&prev, &cur, false) {
+                        Some(shift) => shift,
+                        None => return Push::Lost,
+                    },
+                };
+                // The image grows by whole rows; the fraction left is carried to the next shot.
+                let rows = (shift + carry).round().clamp(0.0, (h - top - bottom) as f64);
+                carry += shift - rows;
+                (top, bottom, rows as usize)
             }
         };
         let stride = self.width as usize * 4;
         let h = self.frame_height as usize;
+        let before = self.rows.len() / stride;
         // Removes the fixed footer from the previous shot and adds the new content plus the current
         // footer.
         self.rows.truncate(self.rows.len() - bottom * stride);
         let from = (h - bottom - offset) * stride;
         self.rows.extend_from_slice(&next.as_raw()[from..]);
+        if offset > 0 {
+            self.clear_floating(next, top, h - bottom, shift, before - h, self.rows.len() / stride - h);
+        }
         self.last_sigs = sigs;
         self.last = next.clone();
         self.scrolling = (h - top - bottom) as u32;
         self.exact = exact;
+        self.carry = carry;
         Push::Added
+    }
+
+    /// Elements that stay in place on the screen while the content scrolls under them would be
+    /// repeated down the image, once per shot. Marks where the last shot and `next` (placed at the
+    /// image rows `last_at` and `next_at`, the content having moved `shift` rows) showed them,
+    /// paints over the marked spots that `next` shows uncovered, and forgets the ones above it,
+    /// which no later shot can show.
+    fn clear_floating(&mut self, next: &RgbaImage, top: usize, end: usize, shift: f64, last_at: usize, next_at: usize) {
+        let boxes = floating_boxes(&self.last, next, top, end, shift);
+        if boxes.is_empty() && self.covered.is_empty() {
+            return;
+        }
+        let mark = |covered: &mut BTreeMap<usize, Vec<(usize, usize)>>, at: usize| {
+            for &(x0, y0, x1, y1) in &boxes {
+                for y in y0..y1 {
+                    let spans = covered.entry(at + y).or_default();
+                    if !spans.contains(&(x0, x1)) {
+                        spans.push((x0, x1));
+                    }
+                }
+            }
+        };
+        mark(&mut self.covered, last_at);
+        let (w, raw) = (self.width as usize, next.as_raw());
+        let shown: Vec<usize> = self.covered.range(next_at + top..next_at + end).map(|(&r, _)| r).collect();
+        for r in shown {
+            let y = r - next_at;
+            for (x0, x1) in self.covered.remove(&r).unwrap_or_default() {
+                for x in x0..x1 {
+                    if !boxes.iter().any(|&(bx0, by0, bx1, by1)| (bx0..bx1).contains(&x) && (by0..by1).contains(&y)) {
+                        let (to, from) = ((r * w + x) * 4, (y * w + x) * 4);
+                        self.rows[to..to + 4].copy_from_slice(&raw[from..from + 4]);
+                    }
+                }
+            }
+        }
+        self.covered = self.covered.split_off(&(next_at + top));
+        mark(&mut self.covered, next_at);
     }
 
     pub fn finish(self) -> RgbaImage {
@@ -497,17 +874,12 @@ impl Stepper {
         Self { notches, start: notches, cap: MAX_NOTCHES, rates: Vec::new(), good_streak: 0, voting: false }
     }
 
-    /// How a step of `notches` may be placed by pixel voting (see [`Stitcher::push_with`]): not
-    /// at all above the starting size; otherwise for at least half the movement measured so far,
-    /// unless the step is a single notch and can't be made smaller.
-    fn vote_floor(&self, notches: i32) -> Option<usize> {
-        if notches > self.start {
-            return None;
-        }
-        match self.rate() {
-            Some(rate) if notches > 1 => Some((rate * notches as f64 / 2.0) as usize),
-            _ => Some(0),
-        }
+    /// Whether a step of `notches` may be placed by pixel voting and the color comparison (see
+    /// [`Stitcher::push_with`]): not above the starting size, where the shots may not overlap.
+    /// Below it, a shot that overlaps nothing is told apart by the content having to fit clearly
+    /// better at one shift than at any other ([`AMBIGUITY`]).
+    fn may_vote(&self, notches: i32) -> bool {
+        notches <= self.start
     }
 
     /// A step of `notches` moved the content `offset` pixels, with `scrolling` rows of the shot
@@ -567,8 +939,8 @@ impl Stepper {
 
 /// Adds a shot (see [`Stitcher::push_with`]). One that doesn't fit but shows the content where it
 /// was (only an animation changed) counts as no movement.
-fn push_settled(stitcher: &mut Stitcher, next: &RgbaImage, vote_floor: Option<usize>) -> Push {
-    match stitcher.push_with(next, vote_floor) {
+fn push_settled(stitcher: &mut Stitcher, next: &RgbaImage, vote: bool) -> Push {
+    match stitcher.push_with(next, vote) {
         Push::Lost if stitcher.unchanged(next) => Push::NoMovement,
         outcome => outcome,
     }
@@ -599,8 +971,8 @@ fn strip_inner<T: ScrollTarget>(target: &mut T, axis: Axis) -> Result<(RgbaImage
         let height_before = stitcher.height();
         turn_wheel(target, axis, notches, true);
         target.wait(120);
-        let vote_floor = stepper.vote_floor(notches);
-        let mut outcome = push_settled(&mut stitcher, &grab_along(target, axis)?, vote_floor);
+        let vote = stepper.may_vote(notches);
+        let mut outcome = push_settled(&mut stitcher, &grab_along(target, axis)?, vote);
         // A shot can be spoiled for a moment (a popup, a hover effect, content still loading):
         // look again before blaming the step.
         let retries = if notches > 1 { 1 } else { 2 };
@@ -609,7 +981,7 @@ fn strip_inner<T: ScrollTarget>(target: &mut T, axis: Axis) -> Result<(RgbaImage
                 break;
             }
             target.wait(150 * attempt);
-            outcome = push_settled(&mut stitcher, &grab_along(target, axis)?, vote_floor);
+            outcome = push_settled(&mut stitcher, &grab_along(target, axis)?, vote);
         }
         match outcome {
             Push::Added => {
@@ -752,20 +1124,19 @@ impl Panorama {
             return Some((0, -(offset as i64)));
         }
         let (w, h) = (next.width() as usize, next.height() as usize);
-        let vertical = estimate_shift(
-            &sample_lines(&self.last, true, 0, h),
-            &sample_lines(next, true, 0, h),
-            true,
-        );
-        if let Some(dy) = vertical {
+        let columns = (sample_lines(&self.last, true, 0, h), sample_lines(next, true, 0, h));
+        if let Some(dy) = estimate_shift(&columns.0, &columns.1, true) {
             return Some((0, dy));
         }
-        let horizontal = estimate_shift(
-            &sample_lines(&self.last, false, 0, w),
-            &sample_lines(next, false, 0, w),
-            true,
-        );
-        horizontal.map(|dx| (dx, 0))
+        let rows = (sample_lines(&self.last, false, 0, w), sample_lines(next, false, 0, w));
+        if let Some(dx) = estimate_shift(&rows.0, &rows.1, true) {
+            return Some((dx, 0));
+        }
+        // Content shown rescaled (display scale other than 100%): by color difference.
+        if let Some(dy) = color_shift(&columns.0, &columns.1, true) {
+            return Some((0, dy.round() as i64));
+        }
+        color_shift(&rows.0, &rows.1, true).map(|dx| (dx.round() as i64, 0))
     }
 
     /// Adds a shot. `Lost` means it was ignored (scrolling too fast).
@@ -1105,6 +1476,78 @@ mod tests {
         println!("unrelated shot (worst case): {:.0} ms", t.elapsed().as_secs_f64() * 1000.0);
     }
 
+    /// `h` rows of text shown at `scale` from the screen row `pos` (fractions allowed), `w` wide.
+    fn scaled_text(pos: f64, w: u32, h: u32, scale: f64) -> RgbaImage {
+        let mut sim = SimPage::new(1_000_000, 1);
+        (sim.text, sim.scale) = (true, scale);
+        RgbaImage::from_fn(w, h, |x, y| image::Rgba(sim.scaled_px(x, pos + y as f64)))
+    }
+
+    #[test]
+    fn color_shift_measures_rescaled_content_to_a_fraction_of_a_pixel() {
+        let lines = |pos: f64, scale: f64| sample_lines(&scaled_text(pos, W, 300, scale), true, 0, 300);
+        for (scale, from, to) in [(1.25, 0.0, 41.25), (1.5, 10.5, 84.75), (1.25, 100.0, 37.5)] {
+            let shift = color_shift(&lines(from, scale), &lines(to, scale), true);
+            assert!(shift.is_some_and(|s| (s - (to - from)).abs() <= 0.15), "{scale}: {shift:?} for {}", to - from);
+            assert!(estimate_shift(&lines(from, scale), &lines(to, scale), true).is_none_or(|d| (d as f64 - (to - from)).abs() < 1.0));
+        }
+        let mut tinted = scaled_text(41.25, W, 300, 1.25);
+        for p in tinted.pixels_mut() {
+            p.0[0] = p.0[0].saturating_sub(40);
+        }
+        assert_eq!(color_shift(&lines(0.0, 1.25), &sample_lines(&tinted, true, 0, 300), true), None, "tinted");
+        assert_eq!(color_shift(&lines(0.0, 1.25), &lines(700.0, 1.25), true), None, "no overlap, only lookalike lines");
+    }
+
+    #[test]
+    fn panorama_follows_rescaled_content() {
+        let mut p = Panorama::new(&scaled_text(0.0, W, 300, 1.25));
+        for pos in [41.25, 82.5, 61.875] {
+            assert_eq!(p.push(&scaled_text(pos, W, 300, 1.25)), Push::Added, "{pos}");
+        }
+        assert!(p.size().1.abs_diff(382) <= 2, "{:?}", p.size());
+    }
+
+    /// Cost per shot of the color comparison and of the search for floating elements on large
+    /// areas: `cargo test bench_tolerant -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn bench_tolerant() {
+        let time = |label: &str, runs: u32, mut f: Box<dyn FnMut() + '_>| {
+            let t = std::time::Instant::now();
+            for _ in 0..runs {
+                f();
+            }
+            println!("{label}: {:.1} ms", t.elapsed().as_secs_f64() * 1000.0 / runs as f64);
+        };
+        let (a, b) = (scaled_text(0.0, 1400, 1000, 1.25), scaled_text(412.5, 1400, 1000, 1.25));
+        time("1400 x 1000 at 125%, shot placed by color", 5, Box::new(|| {
+            let mut s = Stitcher::new(&a);
+            assert_eq!(s.push(&b), Push::Added);
+        }));
+        let (la, lb) = (sample_lines(&a, true, 0, 1000), sample_lines(&b, true, 0, 1000));
+        time("  of which the color comparison", 5, Box::new(|| assert!(color_shift(&la, &lb, false).is_some())));
+        let unrelated = scaled_text(90_000.0, 1400, 1000, 1.25);
+        time("1400 x 1000 at 125%, unrelated shot (worst case)", 5, Box::new(|| {
+            assert_eq!(Stitcher::new(&a).push(&unrelated), Push::Lost);
+        }));
+        let text = |y0: u32| RgbaImage::from_fn(2560, 1440, |x, y| image::Rgba(text_pixel(x, y0 + y)));
+        let (c, d) = (text(0), text(1000));
+        time("floating elements, 2560 x 1440 of text", 5, Box::new(|| {
+            floating_boxes(&c, &d, 0, 1440, 1000.0);
+        }));
+        let noise = |y0: u32| {
+            RgbaImage::from_fn(2560, 1440, |x, y| {
+                let v = x.wrapping_mul(2654435761).wrapping_add((y0 + y).wrapping_mul(40503)) >> 5;
+                image::Rgba([v as u8, (v >> 8) as u8, (v >> 16) as u8, 255])
+            })
+        };
+        let (e, f) = (noise(0), noise(1000));
+        time("floating elements, 2560 x 1440 of pictures", 5, Box::new(|| {
+            floating_boxes(&e, &f, 0, 1440, 1000.0);
+        }));
+    }
+
     #[test]
     fn transpose_swaps_axes_and_round_trips() {
         let img = view(3, 7);
@@ -1185,6 +1628,13 @@ mod tests {
         end_seen_at: Option<u64>,
         /// Esc is down from this shot on.
         escape_at: Option<usize>,
+        /// Display scale: the page is drawn this much larger, each screen pixel the average of the
+        /// page under it, and a notch scrolls `per_notch` page pixels, so the content usually moves
+        /// by a fraction of a screen pixel as well.
+        scale: f64,
+        /// A floating button, 80 x 80 px with its corner at this point of the area, that stays put
+        /// while the page scrolls under it.
+        bubble: Option<(u32, u32)>,
     }
 
     impl SimPage {
@@ -1212,6 +1662,8 @@ mod tests {
                 lazy: None,
                 end_seen_at: None,
                 escape_at: None,
+                scale: 1.0,
+                bubble: None,
             }
         }
 
@@ -1228,12 +1680,40 @@ mod tests {
         }
 
         fn max_scroll(&self) -> f64 {
-            (self.length() - (self.view_h - self.header)) as f64
+            self.length() as f64 * self.scale - (self.view_h - self.header) as f64
+        }
+
+        /// Scroll position in screen pixels: whole ones at scale 1, any fraction otherwise.
+        fn pos_f(&self) -> f64 {
+            let t = ((self.clock - self.since) as f64 / self.anim_ms as f64).min(1.0);
+            let pos = self.from + (self.to - self.from) * t;
+            if self.scale == 1.0 { pos.round() } else { pos }
         }
 
         fn pos(&self) -> u32 {
-            let t = ((self.clock - self.since) as f64 / self.anim_ms as f64).min(1.0);
-            (self.from + (self.to - self.from) * t).round() as u32
+            self.pos_f().round() as u32
+        }
+
+        /// The page as shown at `scale`: screen pixel (x, `screen_y`) averages the page pixels it
+        /// covers. Page pixels come in 2 x 2 squares so the strokes stay visible once averaged.
+        fn scaled_px(&self, x: u32, screen_y: f64) -> [u8; 4] {
+            let s = self.scale;
+            let spans = |from: f64, to: f64| {
+                let (a, b) = (from / s, to / s);
+                (a.floor() as u32..b.ceil() as u32).map(move |i| (i, (b.min(i as f64 + 1.0) - a.max(i as f64)).max(0.0)))
+            };
+            let (mut sum, mut total) = ([0.0f64; 3], 0.0);
+            for (v, wv) in spans(screen_y, screen_y + 1.0) {
+                for (u, wu) in spans(x as f64, x as f64 + 1.0) {
+                    let p = self.page_px(u & !1, v & !1);
+                    for c in 0..3 {
+                        sum[c] += p[c] as f64 * wu * wv;
+                    }
+                    total += wu * wv;
+                }
+            }
+            let c = |i: usize| (sum[i] / total).round() as u8;
+            [c(0), c(1), c(2), 255]
         }
 
         fn is_animated(&self, x: u32, page_y: u32) -> bool {
@@ -1246,7 +1726,13 @@ mod tests {
 
         /// What the stitched capture should look like: the header once, then the whole page.
         fn expected_pixel(&self, x: u32, y: u32) -> [u8; 4] {
-            if y < self.header { [10, 20, (y * 7) as u8, 255] } else { self.page_px(x, y - self.header) }
+            if y < self.header {
+                [10, 20, (y * 7) as u8, 255]
+            } else if self.scale != 1.0 {
+                self.scaled_px(x, (y - self.header) as f64)
+            } else {
+                self.page_px(x, y - self.header)
+            }
         }
     }
 
@@ -1265,12 +1751,12 @@ mod tests {
             if notches > self.max_event_notches {
                 return;
             }
-            let now = self.pos() as f64;
+            let now = self.pos_f();
             let per_notch = match self.faster {
-                Some((from, per)) if now >= from as f64 => per,
+                Some((from, per)) if now >= from as f64 * self.scale => per,
                 _ => self.per_notch,
             };
-            let delta = (notches as u32 * per_notch) as f64;
+            let delta = notches as f64 * per_notch as f64 * self.scale;
             self.to = if forward { (self.to + delta).min(self.max_scroll()) } else { (self.to - delta).max(0.0) };
             (self.from, self.since) = (now, self.clock);
         }
@@ -1279,8 +1765,8 @@ mod tests {
             self.clock += SHOT_MS;
             let shot = self.shots;
             self.shots += 1;
-            let pos = self.pos();
-            if pos as f64 >= self.max_scroll() && self.end_seen_at.is_none() {
+            let (pos, pos_f) = (self.pos(), self.pos_f());
+            if pos_f >= self.max_scroll() && self.end_seen_at.is_none() {
                 self.end_seen_at = Some(self.clock);
             }
             if self.garbled.contains(&self.clock) {
@@ -1291,11 +1777,20 @@ mod tests {
                     let thumb = y.abs_diff(pos / 40) < 20;
                     return image::Rgba(if thumb { [90, 90, 90, 255] } else { [230, 230, 230, 255] });
                 }
+                if let Some((bx, by)) = self.bubble
+                    && (bx..bx + 80).contains(&x)
+                    && (by..by + 80).contains(&y)
+                {
+                    return image::Rgba(bubble_pixel(x - bx, y - by));
+                }
                 if y < self.header {
                     return image::Rgba(self.expected_pixel(x, y));
                 }
                 if x < self.sidebar {
                     return image::Rgba([(x * 5) as u8, (y * 3) as u8, 77, 255]);
+                }
+                if self.scale != 1.0 {
+                    return image::Rgba(self.scaled_px(x, pos_f + (y - self.header) as f64));
                 }
                 let page_y = pos + y - self.header;
                 if self.is_animated(x, page_y) {
@@ -1325,7 +1820,7 @@ mod tests {
             sim.forward_turns,
             sim.clock as f64 / 1000.0,
             img.height(),
-            sim.header + sim.length()
+            (sim.header as f64 + sim.length() as f64 * sim.scale).round()
         );
         (img, reason)
     }
@@ -1361,6 +1856,50 @@ mod tests {
             mix(word * 4099 + ((x - 32) % 48) / 4 * 31 + row)
         };
         if ink & 4 != 0 { [30, 30, 30, 255] } else { [255, 255, 255, 255] }
+    }
+
+    /// The floating button of [`SimPage::bubble`]: blue with three white bars.
+    fn bubble_pixel(x: u32, y: u32) -> [u8; 4] {
+        let bar = [30..34, 38..42, 46..50].iter().any(|r| r.contains(&y)) && (20..60).contains(&x);
+        if bar { [255, 255, 255, 255] } else { [40, 120, 240, 255] }
+    }
+
+    /// How well a capture of [`SimPage::scale`] fits the page, band by band of 30 rows. Each band
+    /// is compared with the page drawn at whole pixels and moved by the quarter pixel that fits it
+    /// best (the shots are taken at fractions of a pixel). Returns the mean difference per color
+    /// channel without moving and after it, the largest move (how far the content drifted) and the
+    /// largest difference between the moves of neighboring bands (a seam placed off).
+    fn fit_to_page(img: &RgbaImage, sim: &SimPage) -> (f64, f64, f64, f64) {
+        let rows = img.height().min(sim.header + (sim.length() as f64 * sim.scale) as u32) as usize;
+        let xs: Vec<u32> = (sim.sidebar..W - 10).step_by(2).collect();
+        // The page drawn every quarter of a row, from 3 rows above the top on.
+        let page: Vec<Vec<[u8; 4]>> = (0..4 * rows + 24)
+            .map(|t| xs.iter().map(|&x| sim.scaled_px(x, (t as f64 / 4.0 - 3.0).max(0.0))).collect())
+            .collect();
+        let error = |y0: usize, quarters: i64| {
+            let (end, mut sum) = ((y0 + 30).min(rows), 0u64);
+            for y in y0..end {
+                let expected = &page[(4 * y as i64 + 12 + quarters) as usize];
+                for (i, &x) in xs.iter().enumerate() {
+                    let (a, b) = (img.get_pixel(x, y as u32).0, expected[i]);
+                    sum += (0..3).map(|c| a[c].abs_diff(b[c]) as u64).sum::<u64>();
+                }
+            }
+            sum as f64 / ((end - y0) as f64 * xs.len() as f64 * 3.0)
+        };
+        let (mut raw, mut fitted, mut moves) = (0.0, 0.0, Vec::new());
+        for y0 in (0..rows).step_by(30) {
+            raw += error(y0, 0);
+            let (best, shift) = (-12..=12)
+                .map(|q| (error(y0, q), q as f64 / 4.0))
+                .fold((f64::MAX, 0.0), |a, b| if b.0 < a.0 { b } else { a });
+            fitted += best;
+            moves.push(shift);
+        }
+        let n = moves.len() as f64;
+        let drift = moves.iter().fold(0.0f64, |m, s| m.max(s.abs()));
+        let seam = moves.windows(2).fold(0.0f64, |m, w| m.max((w[1] - w[0]).abs()));
+        (raw / n, fitted / n, drift, seam)
     }
 
     fn end_of_scroll() -> String {
@@ -1460,12 +1999,87 @@ mod tests {
     }
 
     #[test]
-    fn sim_fixed_sidebar_keeps_the_proven_step() {
-        let mut sim = SimPage::new(8_000, 100);
-        sim.sidebar = 60;
-        let (img, reason) = capture_sim("60 px fixed sidebar", &mut sim);
+    fn sim_display_scale_with_fractional_scroll() {
+        // 125% and 150%: a notch moves 41.25 or 49.5 screen pixels, and the shots come out
+        // averaged at different fractions of a pixel, so rows never match bit for bit.
+        for scale in [1.25, 1.5] {
+            let mut sim = SimPage::new(4_000, 33);
+            sim.text = true;
+            sim.scale = scale;
+            let (img, reason) = capture_sim(&format!("text at {scale}x"), &mut sim);
+            let expected = sim.header as f64 + sim.length() as f64 * scale;
+            let (raw, fitted, drift, seam) = fit_to_page(&img, &sim);
+            println!("  {} px for {expected}; mean error per channel {raw:.2} as is, {fitted:.2} aligned", img.height());
+            println!("  (each band moved by the quarter pixel that fits best); drift up to {drift} px, seams off by up to {seam} px");
+            assert_eq!(reason, end_of_scroll(), "{scale}");
+            assert!((img.height() as f64 - expected).abs() <= 2.0, "{scale}: height {}", img.height());
+            assert!(fitted <= 3.0 && drift <= 2.0 && seam <= 0.75, "{scale}: {fitted:.2}, drift {drift}, seam {seam}");
+        }
+    }
+
+    #[test]
+    fn sim_floating_button_appears_at_most_once() {
+        for (text, per_notch) in [(false, 100), (true, 60)] {
+            let mut sim = SimPage::new(8_000, per_notch);
+            sim.text = text;
+            sim.bubble = Some((100, 480));
+            let (img, reason) = capture_sim(&format!("floating button, text {text}"), &mut sim);
+            let last = img.height().saturating_sub(sim.view_h);
+            let (mut wrong, mut copies, mut inside) = (0, 0, false);
+            for y in 0..img.height() {
+                let blue = img.get_pixel(105, y).0 == bubble_pixel(5, 0);
+                copies += (blue && !inside) as u32;
+                inside = blue;
+                for x in 0..W - 10 {
+                    let last_button = (100..180).contains(&x) && (last + 480..last + 560).contains(&y);
+                    wrong += (!last_button && img.get_pixel(x, y).0 != sim.expected_pixel(x, y)) as u32;
+                }
+            }
+            println!("  button shown {copies} times; {wrong} pixels differ from the page elsewhere");
+            assert_eq!(reason, end_of_scroll());
+            assert_eq!(img.height(), sim.header + sim.length(), "height");
+            assert!(copies <= 1 && wrong == 0, "{copies} copies, {wrong} pixels wrong");
+        }
+    }
+
+    #[test]
+    fn sim_text_whose_first_step_overshoots() {
+        // 3 notches of 250 px skip past the 600 px area before any step was measured: that shot
+        // must not be placed on a lookalike line.
+        let mut sim = SimPage::new(12_000, 250);
+        sim.text = true;
+        let (img, reason) = capture_sim("text, 250 px/notch from the start", &mut sim);
         assert_eq!(reason, end_of_scroll());
         assert_whole_page(&img, &sim);
+    }
+
+    #[test]
+    fn sim_text_that_overshoots_every_notch_stops_instead_of_guessing() {
+        // Each notch moves 650 px in a 600 px area: no two shots overlap, and only a lookalike
+        // line could "fit" them.
+        let mut sim = SimPage::new(12_000, 650);
+        sim.text = true;
+        let (img, reason) = capture_sim("text, 650 px/notch", &mut sim);
+        assert_eq!(
+            reason,
+            t!(
+                "parou: o conteúdo mudou de um jeito que não deu para costurar",
+                "stopped: the content changed in a way that could not be stitched"
+            )
+        );
+        assert_eq!(img.height(), sim.view_h, "nothing placed");
+    }
+
+    #[test]
+    fn sim_fixed_sidebar_keeps_the_proven_step() {
+        // 8 050 px: the last step moves only 50 px, far less than the steps before.
+        for page_h in [8_000, 8_050] {
+            let mut sim = SimPage::new(page_h, 100);
+            sim.sidebar = 60;
+            let (img, reason) = capture_sim(&format!("60 px fixed sidebar, {page_h} px"), &mut sim);
+            assert_eq!(reason, end_of_scroll());
+            assert_whole_page(&img, &sim);
+        }
     }
 
     #[test]
@@ -1519,9 +2133,8 @@ mod tests {
         let mut voting = Stepper::new(3);
         voting.moved(3, 300, 600, false);
         assert_eq!(voting.notches, 3);
-        assert_eq!(voting.vote_floor(4), None, "no voting above the starting size");
-        assert_eq!(voting.vote_floor(3), Some(150), "at least half the measured movement");
-        assert_eq!(voting.vote_floor(1), Some(0));
+        assert!(!voting.may_vote(4), "no voting above the starting size");
+        assert!(voting.may_vote(3) && voting.may_vote(1));
         for _ in 0..9 {
             voting.moved(3, 300, 600, true);
         }
