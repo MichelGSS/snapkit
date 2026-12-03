@@ -19,10 +19,8 @@
 //!
 //! Voting and the color comparison only accept a shift that fits clearly better than any other
 //! ([`AMBIGUITY`]): content that repeats, like lines of text, can otherwise seem to fit shots that
-//! don't overlap at all. Elements floating over the scrolling content (a chat button) are found and
-//! painted over with the content once a later shot shows it ([`floating_boxes`]).
+//! don't overlap at all.
 
-use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -512,122 +510,6 @@ fn color_shift(prev: &[Vec<Rgb>], next: &[Vec<Rgb>], allow_backward: bool) -> Op
     Some((q as f64 + between_fits(error_at(q - 1), error, error_at(q + 1))) / SUBSTEPS as f64)
 }
 
-/// Size of the squares [`floating_boxes`] works on.
-const FLOAT_CELL: usize = 8;
-type FloatRect = (usize, usize, usize, usize);
-
-#[derive(Debug)]
-struct FloatingBox {
-    /// Bounds expanded by the step size, used to retain and later restore short-step edge pixels.
-    tracked: FloatRect,
-}
-
-/// Bounds of the elements of `next` that stayed in place while the
-/// content under them scrolled `shift` rows (a chat button, a "back to top" bubble), within the
-/// rows `top..end` of the usable width.
-///
-/// A pixel gives one away when it is the same in both shots but isn't where the scrolled content
-/// would put it: `shift` rows further on in `prev`, nor back in `next`. Squares with a few such
-/// pixels are taken, then joined down a column across squares that didn't change at all (the plain
-/// inside of a button). A box that covers more than half the height is a fixed part of the layout
-/// (a sidebar), not a floating element.
-fn floating_boxes(prev: &RgbaImage, next: &RgbaImage, top: usize, end: usize, shift: f64) -> Vec<FloatingBox> {
-    // Rescaled content shows up between two pixels, give or take a little.
-    const SLACK: i16 = 8;
-    let w = next.width() as usize;
-    let usable = usable_width(w);
-    if end < top + 4 * FLOAT_CELL || usable < 4 * FLOAT_CELL || prev.dimensions() != next.dimensions() {
-        return Vec::new();
-    }
-    let (cols, rows) = (usable.div_ceil(FLOAT_CELL), (end - top).div_ceil(FLOAT_CELL));
-    let (mut hits, mut changed) = (vec![0u16; cols * rows], vec![false; cols * rows]);
-    let (p, n) = (prev.as_raw().as_chunks::<4>().0, next.as_raw().as_chunks::<4>().0);
-    let d = shift.max(0.0).floor() as usize;
-    let between = |v: &[u8; 4], a: &[u8; 4], b: &[u8; 4]| {
-        (0..3).all(|c| (a[c].min(b[c]) as i16 - SLACK..=a[c].max(b[c]) as i16 + SLACK).contains(&(v[c] as i16)))
-    };
-    for y in top..end {
-        let row = y * w;
-        let cells = (y - top) / FLOAT_CELL * cols;
-        for x in (0..usable).step_by(2) {
-            let (a, b) = (&p[row + x], &n[row + x]);
-            let cell = cells + x / FLOAT_CELL;
-            if a != b { changed[cell] = true; continue; }
-            // Both ways where both can be checked: plain background that happens to match in
-            // place would otherwise count next to a button, whose spot hides the content it is
-            // compared with one way.
-            // Ignore a matching pair only when its unchanged color also matches this pixel. If
-            // the pair is a uniform page margin under an orange button, it remains evidence.
-            let ahead = if y + d + 1 < end {
-                let (p0, p1) = (&p[row + d * w + x], &p[row + (d + 1) * w + x]);
-                let stationary = p0 == &n[row + d * w + x] && p1 == &n[row + (d + 1) * w + x];
-                if stationary && between(b, p0, p1) { None } else { Some(!between(b, p0, p1)) }
-            } else { None };
-            let behind = if y > top + d {
-                let (n0, n1) = (&n[row - d * w + x], &n[row - (d + 1) * w + x]);
-                let stationary = n0 == &p[row - d * w + x] && n1 == &p[row - (d + 1) * w + x];
-                if stationary && between(a, n0, n1) { None } else { Some(!between(a, n0, n1)) }
-            } else { None };
-            if (ahead.is_some() || behind.is_some()) && ahead != Some(false) && behind != Some(false) {
-                hits[cell] += 1;
-            }
-        }
-    }
-    let mut floating: Vec<bool> = hits.iter().map(|&h| h >= 3).collect();
-    for c in 0..cols {
-        let mut last: Option<usize> = None;
-        for r in 0..rows {
-            if floating[r * cols + c] {
-                if let Some(l) = last && (l + 1..r).all(|g| !changed[g * cols + c]) {
-                    (l + 1..r).for_each(|g| floating[g * cols + c] = true);
-                }
-                last = Some(r);
-            }
-        }
-    }
-    let mut boxes = Vec::new();
-    let mut seen = vec![false; cols * rows];
-    for start in 0..cols * rows {
-        if !floating[start] || seen[start] {
-            continue;
-        }
-        seen[start] = true;
-        let (mut c0, mut r0, mut c1, mut r1) = (cols, rows, 0, 0);
-        let mut stack = vec![start];
-        while let Some(i) = stack.pop() {
-            let (c, r) = (i % cols, i / cols);
-            (c0, r0, c1, r1) = (c0.min(c), r0.min(r), c1.max(c), r1.max(r));
-            for nr in r.saturating_sub(1)..(r + 2).min(rows) {
-                for nc in c.saturating_sub(1)..(c + 2).min(cols) {
-                    let j = nr * cols + nc;
-                    if floating[j] && !seen[j] {
-                        seen[j] = true;
-                        stack.push(j);
-                    }
-                }
-            }
-        }
-        if (r1 - r0 + 1) * 2 > rows {
-            continue;
-        }
-        // A short step can hide detections inside the overlay. Track beyond detected cells by the
-        // step size so exposed pixels are restored on later shots.
-        let right = (c1 + 2) * FLOAT_CELL;
-        let x0 = c0.saturating_sub(1) * FLOAT_CELL;
-        let x1 = if right >= usable { w } else { right };
-        let reach = 2 + d.div_ceil(FLOAT_CELL);
-        boxes.push(FloatingBox {
-            tracked: (
-                x0,
-                top + r0.saturating_sub(reach) * FLOAT_CELL,
-                x1,
-                (top + (r1 + reach + 1) * FLOAT_CELL).min(end),
-            ),
-        });
-    }
-    boxes
-}
-
 #[derive(Debug, PartialEq)]
 pub enum Push {
     Added,
@@ -651,9 +533,6 @@ pub struct Stitcher {
     /// Fraction of a row the content moved beyond the whole rows used so far (see
     /// [`refine_shift`]), carried to the next shot so it doesn't build up.
     carry: f64,
-    /// Parts of rows of the image, (left, right) by row, that show a floating element (see
-    /// [`floating_boxes`]) and get the content painted over them once a later shot shows it.
-    covered: BTreeMap<usize, Vec<(usize, usize)>>,
 }
 
 impl Stitcher {
@@ -667,7 +546,6 @@ impl Stitcher {
             scrolling: first.height(),
             exact: true,
             carry: 0.0,
-            covered: BTreeMap::new(),
         }
     }
 
@@ -713,14 +591,9 @@ impl Stitcher {
         let sigs = row_signatures(next);
         let mut exact = true;
         let mut carry = self.carry;
-        // How far the content moved, to a fraction of a row.
-        let shift;
         let (top, bottom, offset) = match find_motion(&self.last_sigs, &sigs) {
             Motion::None => return Push::NoMovement,
-            Motion::Moved { top, bottom, offset } => {
-                shift = offset as f64;
-                (top, bottom, offset)
-            }
+            Motion::Moved { top, bottom, offset } => (top, bottom, offset),
             Motion::Lost => {
                 if !vote {
                     return Push::Lost;
@@ -733,8 +606,9 @@ impl Stitcher {
                     sample_lines(&self.last, true, top, h - bottom),
                     sample_lines(next, true, top, h - bottom),
                 );
-                // When no pixels match closely enough (content shown rescaled), the colors decide.
-                shift = match estimate_shift(&prev, &cur, false) {
+                // How far the content moved, to a fraction of a row. When no pixels match closely
+                // enough (content shown rescaled), the colors decide.
+                let shift = match estimate_shift(&prev, &cur, false) {
                     Some(d) => refine_shift(&prev, &cur, d),
                     None => match color_shift(&prev, &cur, false) {
                         Some(shift) => shift,
@@ -749,66 +623,17 @@ impl Stitcher {
         };
         let stride = self.width as usize * 4;
         let h = self.frame_height as usize;
-        let before = self.rows.len() / stride;
         // Removes the fixed footer from the previous shot and adds the new content plus the current
         // footer.
         self.rows.truncate(self.rows.len() - bottom * stride);
         let from = (h - bottom - offset) * stride;
         self.rows.extend_from_slice(&next.as_raw()[from..]);
-        if offset > 0 {
-            self.clear_floating(next, top, h - bottom, shift, before - h, self.rows.len() / stride - h);
-        }
         self.last_sigs = sigs;
         self.last = next.clone();
         self.scrolling = (h - top - bottom) as u32;
         self.exact = exact;
         self.carry = carry;
         Push::Added
-    }
-
-    /// Elements that stay in place on the screen while the content scrolls under them would be
-    /// repeated down the image, once per shot. Marks where the last shot and `next` (placed at the
-    /// image rows `last_at` and `next_at`, the content having moved `shift` rows) showed them,
-    /// paints over the marked spots that `next` shows uncovered, and forgets the ones above it,
-    /// which no later shot can show.
-    fn clear_floating(&mut self, next: &RgbaImage, top: usize, end: usize, shift: f64, last_at: usize, next_at: usize) {
-        let boxes = floating_boxes(&self.last, next, top, end, shift);
-        if boxes.is_empty() && self.covered.is_empty() {
-            return;
-        }
-        let mark = |covered: &mut BTreeMap<usize, Vec<(usize, usize)>>, at: usize| {
-            for b in &boxes {
-                let (x0, y0, x1, y1) = b.tracked;
-                for y in y0..y1 {
-                    let spans = covered.entry(at + y).or_default();
-                    if !spans.contains(&(x0, x1)) {
-                        spans.push((x0, x1));
-                    }
-                }
-            }
-        };
-        mark(&mut self.covered, last_at);
-        let (w, raw) = (self.width as usize, next.as_raw());
-        let shown: Vec<usize> = self.covered.range(next_at + top..next_at + end).map(|(&r, _)| r).collect();
-        for r in shown {
-            let y = r - next_at;
-            for (x0, x1) in self.covered.remove(&r).unwrap_or_default() {
-                for x in x0..x1 {
-                    let screen = (y * w + x) * 4;
-                    let min = raw[screen..screen + 3].iter().copied().min().unwrap_or(0);
-                    let max = raw[screen..screen + 3].iter().copied().max().unwrap_or(0);
-                    // Only rows previously marked as a floating box reach this loop. An unchanged
-                    // colored pixel remains covered even when this short step hid every fresh hit.
-                    let still_covered = max - min > 20 && self.last.as_raw()[screen..screen + 4] == raw[screen..screen + 4];
-                    if !still_covered {
-                        let (to, from) = ((r * w + x) * 4, (y * w + x) * 4);
-                        self.rows[to..to + 4].copy_from_slice(&raw[from..from + 4]);
-                    }
-                }
-            }
-        }
-        self.covered = self.covered.split_off(&(next_at + top));
-        mark(&mut self.covered, next_at);
     }
 
     pub fn finish(self) -> RgbaImage {
@@ -1583,8 +1408,8 @@ mod tests {
         assert!(p.size().1.abs_diff(382) <= 2, "{:?}", p.size());
     }
 
-    /// Cost per shot of the color comparison and of the search for floating elements on large
-    /// areas: `cargo test bench_tolerant -- --ignored --nocapture`.
+    /// Cost per shot of the color comparison on large areas:
+    /// `cargo test bench_tolerant -- --ignored --nocapture`.
     #[test]
     #[ignore]
     fn bench_tolerant() {
@@ -1605,21 +1430,6 @@ mod tests {
         let unrelated = scaled_text(90_000.0, 1400, 1000, 1.25);
         time("1400 x 1000 at 125%, unrelated shot (worst case)", 5, Box::new(|| {
             assert_eq!(Stitcher::new(&a).push(&unrelated), Push::Lost);
-        }));
-        let text = |y0: u32| RgbaImage::from_fn(2560, 1440, |x, y| image::Rgba(text_pixel(x, y0 + y)));
-        let (c, d) = (text(0), text(1000));
-        time("floating elements, 2560 x 1440 of text", 5, Box::new(|| {
-            floating_boxes(&c, &d, 0, 1440, 1000.0);
-        }));
-        let noise = |y0: u32| {
-            RgbaImage::from_fn(2560, 1440, |x, y| {
-                let v = x.wrapping_mul(2654435761).wrapping_add((y0 + y).wrapping_mul(40503)) >> 5;
-                image::Rgba([v as u8, (v >> 8) as u8, (v >> 16) as u8, 255])
-            })
-        };
-        let (e, f) = (noise(0), noise(1000));
-        time("floating elements, 2560 x 1440 of pictures", 5, Box::new(|| {
-            floating_boxes(&e, &f, 0, 1440, 1000.0);
         }));
     }
 
@@ -1972,111 +1782,43 @@ mod tests {
         if bar { [255, 255, 255, 255] } else { [40, 120, 240, 255] }
     }
 
-    fn floating_button_pixel(button: u32, x: u32, y: u32, gradient: bool) -> [u8; 4] {
-        if gradient && (x < 2 || y < 2 || x + 2 >= button || y + 2 >= button) {
-            [25, 45, 85, 255]
-        } else if gradient {
-            [180 + (x * 40 / button) as u8, 70 + (y * 100 / button) as u8, 25, 255]
-        } else {
-            [235, 110, 20, 255]
-        }
-    }
-
-    fn floating_regression_frame(
-        scroll: u32, button: u32, x0: u32, y0: u32, text: bool, white_margin: bool, gradient: bool,
-    ) -> RgbaImage {
-        const WIDTH: u32 = 520;
-        const HEIGHT: u32 = 480;
-        RgbaImage::from_fn(WIDTH, HEIGHT, |x, y| {
-            if (x0..x0 + button).contains(&x) && (y0..y0 + button).contains(&y) {
-                let (bx, by) = (x - x0, y - y0);
-                image::Rgba(floating_button_pixel(button, bx, by, gradient))
-            } else if white_margin && x >= 420 {
-                image::Rgba([255, 255, 255, 255])
+    /// A shot of a 520 px wide page of text scrolled to `scroll`, 480 px tall, with a white margin
+    /// right of x = 420 and a solid orange button of `button` px with its corner at (`x0`, `y0`) that
+    /// stays put on the screen.
+    fn floating_button_frame(scroll: u32, button: u32, x0: u32, y0: u32) -> RgbaImage {
+        RgbaImage::from_fn(520, 480, |x, y| {
+            image::Rgba(if (x0..x0 + button).contains(&x) && (y0..y0 + button).contains(&y) {
+                [235, 110, 20, 255]
+            } else if x >= 420 {
+                [255, 255, 255, 255]
             } else {
-                image::Rgba(if text { text_pixel(x, scroll + y) } else { page_pixel(x, scroll + y) })
-            }
+                text_pixel(x, scroll + y)
+            })
         })
     }
 
+    /// A floating button is copied into the image along with each shot (as before the tolerant
+    /// stitching), but it must not throw the stitching off: everything beside it is the page.
     #[test]
-    fn floating_boxes_cover_uniform_margins_and_short_step_edges() {
-        let cases = [
-            (64, 20, 440, 400, true, true, false), (64, 42, 440, 400, true, true, false),
-            (64, 42, 440, 400, true, false, false),
-            (64, 42, 440, 400, true, false, true),
-            (64, 100, 440, 400, true, true, false), (80, 42, 424, 16, false, false, false),
-            (64, 20, 440, 0, false, false, false), (80, 20, 424, 400, false, false, true),
-        ];
-        for (size, shift, x0, y0, text, white_margin, gradient) in cases {
-            let prev = floating_regression_frame(0, size, x0, y0, text, white_margin, gradient);
-            let next = floating_regression_frame(shift, size, x0, y0, text, white_margin, gradient);
-            let boxes = floating_boxes(&prev, &next, 0, 480, shift as f64);
-            assert!(boxes.iter().any(|b| {
-                let (left, top, right, bottom) = b.tracked;
-                left <= x0 as usize && right >= (x0 + size) as usize
-                    && top <= y0 as usize && bottom >= (y0 + size) as usize
-            }),
-                "size={size}, shift={shift}, pos=({x0},{y0}), white_margin={white_margin}, gradient={gradient}: {boxes:?}");
+    fn floating_button_leaves_the_rest_of_the_page_intact() {
+        const PAGE: u32 = 3_600;
+        let (button, step, x0, y0) = (64, 42, 440, 400);
+        let mut stitcher = Stitcher::new(&floating_button_frame(0, button, x0, y0));
+        let mut pos = 0;
+        while pos < PAGE - 480 {
+            pos = (pos + step).min(PAGE - 480);
+            assert_eq!(stitcher.push(&floating_button_frame(pos, button, x0, y0)), Push::Added, "at {pos}");
         }
-    }
-
-    #[test]
-    fn floating_button_short_steps_do_not_stamp_or_change_page_pixels() {
-        const PAGE_HEIGHT: u32 = 3_600;
-        const VIEW_HEIGHT: u32 = 480;
-        let cases = [
-            (64, 42, 440, 400, false, false, false), (64, 20, 440, 400, false, false, false), (64, 100, 440, 400, false, false, false),
-            (64, 42, 440, 400, true, false, false), (64, 20, 440, 400, true, false, false), (64, 100, 440, 400, true, false, false),
-            (80, 42, 424, 384, false, false, false), (80, 20, 424, 384, false, false, false), (80, 100, 424, 384, false, false, false),
-            (80, 42, 424, 384, true, false, false), (80, 20, 424, 384, true, false, false), (80, 100, 424, 384, true, false, false),
-            (64, 42, 440, 400, true, false, true),
-            (64, 20, 440, 400, true, true, false), (64, 42, 440, 400, true, true, false), (64, 100, 440, 400, true, true, false),
-            (64, 20, 440, 0, true, false, false), (64, 20, 440, 0, false, false, false),
-            (80, 20, 424, 400, true, false, false), (80, 20, 424, 400, false, false, true),
-            (80, 42, 424, 16, false, false, false),
-        ];
-        for (button, step, x0, y0, text, white_margin, gradient) in cases {
-            let first = floating_regression_frame(0, button, x0, y0, text, white_margin, gradient);
-            let mut stitcher = Stitcher::new(&first);
-            let (mut pos, end) = (0, PAGE_HEIGHT - VIEW_HEIGHT);
-            while pos < end {
-                pos = (pos + step).min(end);
-                let frame = floating_regression_frame(pos, button, x0, y0, text, white_margin, gradient);
-                assert_eq!(stitcher.push(&frame), Push::Added, "button={button}, step={step}, pos=({x0},{y0}), text={text}, margin={white_margin}, gradient={gradient}, at={pos}");
-            }
-            let image = stitcher.finish();
-            assert_eq!(image.height(), PAGE_HEIGHT, "button={button}, step={step}, pos=({x0},{y0}), text={text}, margin={white_margin}, gradient={gradient}");
-            let final_y = PAGE_HEIGHT - VIEW_HEIGHT + y0;
-            let mut mismatches = 0usize;
-            let mut button_pixels = 0usize;
-            for y in 0..PAGE_HEIGHT {
-                for x in 0..520 {
-                    let in_initial_overlay = (x0..x0 + button).contains(&x) && (y0..y0 + button).contains(&y);
-                    let visible_before_overlay = (1..=y / step).any(|n| y - n * step < y0);
-                    // A row first hidden by the starting overlay can only be checked if a later
-                    // sampled position exposes it above the overlay before it scrolls offscreen.
-                    let under_start_overlay = in_initial_overlay && !visible_before_overlay;
-                    let in_button = (x0..x0 + button).contains(&x) && (final_y..final_y + button).contains(&y);
-                    button_pixels += (!under_start_overlay && image.get_pixel(x, y).0 == [235, 110, 20, 255]) as usize;
-                    if under_start_overlay || in_button { continue; }
-                    let expected = if white_margin && x >= 420 {
-                        [255, 255, 255, 255]
-                    } else if text {
-                        text_pixel(x, y)
-                    } else {
-                        page_pixel(x, y)
-                    };
-                    let actual = image.get_pixel(x, y).0;
-                    mismatches += (actual != expected) as usize;
-                }
-            }
-            assert_eq!(mismatches, 0, "button={button}, step={step}, pos=({x0},{y0}), text={text}, margin={white_margin}, gradient={gradient}");
-            if !gradient {
-                assert!(button_pixels <= (button * button) as usize,
-                    "button={button}, step={step}, pos=({x0},{y0}), text={text}, margin={white_margin}: {button_pixels} orange pixels");
+        let img = stitcher.finish();
+        assert_eq!(img.height(), PAGE, "height");
+        let mut wrong = 0;
+        for y in 0..PAGE {
+            for x in (0..520).filter(|x| !(x0..x0 + button).contains(x)) {
+                let expected = if x >= 420 { [255, 255, 255, 255] } else { text_pixel(x, y) };
+                wrong += (img.get_pixel(x, y).0 != expected) as u32;
             }
         }
+        assert_eq!(wrong, 0, "pixels beside the button differ from the page");
     }
 
     /// How well a capture of [`SimPage::scale`] fits the page, band by band of 30 rows. Each band
@@ -2233,27 +1975,21 @@ mod tests {
     }
 
     #[test]
-    fn sim_floating_button_appears_at_most_once() {
+    fn sim_floating_button_leaves_the_rest_of_the_page_intact() {
         for (text, per_notch) in [(false, 100), (true, 60)] {
             let mut sim = SimPage::new(8_000, per_notch);
             sim.text = text;
             sim.bubble = Some((100, 480));
             let (img, reason) = capture_sim(&format!("floating button, text {text}"), &mut sim);
-            let last = img.height().saturating_sub(sim.view_h);
-            let (mut wrong, mut copies, mut inside) = (0, 0, false);
-            for y in 0..img.height() {
-                let blue = img.get_pixel(105, y).0 == bubble_pixel(5, 0);
-                copies += (blue && !inside) as u32;
-                inside = blue;
-                for x in 0..W - 10 {
-                    let last_button = (100..180).contains(&x) && (last + 480..last + 560).contains(&y);
-                    wrong += (!last_button && img.get_pixel(x, y).0 != sim.expected_pixel(x, y)) as u32;
-                }
-            }
-            println!("  button shown {copies} times; {wrong} pixels differ from the page elsewhere");
             assert_eq!(reason, end_of_scroll());
             assert_eq!(img.height(), sim.header + sim.length(), "height");
-            assert!(copies <= 1 && wrong == 0, "{copies} copies, {wrong} pixels wrong");
+            let mut wrong = 0;
+            for y in 0..img.height() {
+                for x in (0..W - 10).filter(|x| !(100..180).contains(x)) {
+                    wrong += (img.get_pixel(x, y).0 != sim.expected_pixel(x, y)) as u32;
+                }
+            }
+            assert_eq!(wrong, 0, "text {text}: pixels beside the button differ from the page");
         }
     }
 
