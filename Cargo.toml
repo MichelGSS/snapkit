@@ -1,6 +1,6 @@
 [package]
 name = "snapkit"
-version = "0.8.0"
+version = "0.8.1"
 edition = "2024"
 description = "Free, local and lightweight screen capture for Windows, macOS and Linux: annotations, scrolling capture, OCR and video"
 repository = "https://github.com/MichelGSS/snapkit"

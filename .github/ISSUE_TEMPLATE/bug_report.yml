@@ -23,7 +23,7 @@ body:
     attributes:
       label: SnapKit version
       description: Shown in the installer file name, Preferences, or package metadata.
-      placeholder: 0.8.0
+      placeholder: 0.8.1
     validations:
       required: true
   - type: input

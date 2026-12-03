@@ -4,6 +4,8 @@ All notable changes to SnapKit are listed here. The project follows [Semantic Ve
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-03
+
 ### Changed
 
 - **Scrolling capture** is more reliable: the scroll step adapts to each page, slow pages get a few more tries before the capture gives up, and the end of the page is detected more accurately. Pieces line up at 125% and 150% display scale (fractional scroll steps no longer drift or leave seams), and fixed headers, footers and sidebars still appear only once. Floating buttons (chat bubbles, "back to top") still repeat along the capture, as before.
@@ -115,7 +117,8 @@ First public release.
 - Nine color themes, a configurable global shortcut, tray icon and start with Windows.
 - Windows no longer flash on the screen when a capture starts or ends.
 
-[Unreleased]: https://github.com/MichelGSS/snapkit/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/MichelGSS/snapkit/compare/v0.8.1...HEAD
+[0.8.1]: https://github.com/MichelGSS/snapkit/releases/tag/v0.8.1
 [0.8.0]: https://github.com/MichelGSS/snapkit/releases/tag/v0.8.0
 [0.7.0]: https://github.com/MichelGSS/snapkit/releases/tag/v0.7.0
 [0.6.0]: https://github.com/MichelGSS/snapkit/releases/tag/v0.6.0

@@ -16,9 +16,9 @@
 
 | Item | Typical value |
 |---|---|
-| Installer download | About 66 MB |
-| Portable zip download | About 85 MB |
-| `snapkit.exe` | About 25 MB |
+| Installer download | About 67 MB |
+| Portable zip download | About 86 MB |
+| `snapkit.exe` | About 28 MB |
 | Memory while idle in the tray | About 100 MB |
 | Background services | None. SnapKit runs only while its own process is open. |
 
