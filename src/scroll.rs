@@ -552,8 +552,24 @@ fn floating_boxes(prev: &RgbaImage, next: &RgbaImage, top: usize, end: usize, sh
             // Both ways where both can be checked: plain background that happens to match in
             // place would otherwise count next to a button, whose spot hides the content it is
             // compared with one way.
-            let ahead = (y + d + 1 < end).then(|| !between(b, &p[row + d * w + x], &p[row + (d + 1) * w + x]));
-            let behind = (y > top + d).then(|| !between(a, &n[row - d * w + x], &n[row - (d + 1) * w + x]));
+            // Do not use a comparison whose sample pair is itself stationary at this screen
+            // position: a short step can leave both samples inside the same solid overlay.
+            let ahead = if y + d + 1 < end
+                && !(p[(y + d) * w + x] == n[(y + d) * w + x]
+                    && p[(y + d + 1) * w + x] == n[(y + d + 1) * w + x])
+            {
+                Some(!between(b, &p[row + d * w + x], &p[row + (d + 1) * w + x]))
+            } else {
+                None
+            };
+            let behind = if y > top + d
+                && !(p[(y - d) * w + x] == n[(y - d) * w + x]
+                    && p[(y - d - 1) * w + x] == n[(y - d - 1) * w + x])
+            {
+                Some(!between(a, &n[row - d * w + x], &n[row - (d + 1) * w + x]))
+            } else {
+                None
+            };
             if (ahead.is_some() || behind.is_some()) && ahead != Some(false) && behind != Some(false) {
                 hits[cell] += 1;
             }
@@ -598,14 +614,15 @@ fn floating_boxes(prev: &RgbaImage, next: &RgbaImage, top: usize, end: usize, sh
         if (r1 - r0 + 1) * 2 > rows {
             continue;
         }
-        // One square of margin for the button's edge and shadow; a box that reaches the strip left
-        // out on the right (the scroll bar) goes on to the edge.
+        // One square of margin for the button's edge and shadow, plus one below so the last block
+        // still covers a button edge when the step is shorter than its height. A box that reaches
+        // the strip left out on the right (the scroll bar) goes on to the edge.
         let right = (c1 + 2) * FLOAT_CELL;
         boxes.push((
             c0.saturating_sub(1) * FLOAT_CELL,
             top + r0.saturating_sub(1) * FLOAT_CELL,
             if right >= usable { w } else { right },
-            (top + (r1 + 2) * FLOAT_CELL).min(end),
+            (top + (r1 + 3) * FLOAT_CELL).min(end),
         ));
     }
     boxes
@@ -776,7 +793,10 @@ impl Stitcher {
             let y = r - next_at;
             for (x0, x1) in self.covered.remove(&r).unwrap_or_default() {
                 for x in x0..x1 {
-                    if !boxes.iter().any(|&(bx0, by0, bx1, by1)| (bx0..bx1).contains(&x) && (by0..by1).contains(&y)) {
+                    let screen = (y * w + x) * 4;
+                    let still_covered = boxes.iter().any(|&(bx0, by0, bx1, by1)| (bx0..bx1).contains(&x) && (by0..by1).contains(&y))
+                        && self.last.as_raw()[screen..screen + 4] == raw[screen..screen + 4];
+                    if !still_covered {
                         let (to, from) = ((r * w + x) * 4, (y * w + x) * 4);
                         self.rows[to..to + 4].copy_from_slice(&raw[from..from + 4]);
                     }
@@ -785,6 +805,19 @@ impl Stitcher {
         }
         self.covered = self.covered.split_off(&(next_at + top));
         mark(&mut self.covered, next_at);
+        // The current overlay may lie entirely in rows already stitched when the last step is
+        // short. Copy its visible box into its current page position; later shots restore the
+        // underlying content from the same screen rows as the overlay moves away.
+        let (height, raw) = (self.rows.len() / (w * 4), next.as_raw());
+        for &(x0, y0, x1, y1) in &boxes {
+            for y in y0..y1 {
+                let row = next_at + y;
+                if row >= height { break; }
+                let from = y * w * 4;
+                let to = row * w * 4;
+                self.rows[to + x0 * 4..to + x1 * 4].copy_from_slice(&raw[from + x0 * 4..from + x1 * 4]);
+            }
+        }
     }
 
     pub fn finish(self) -> RgbaImage {
@@ -1946,6 +1979,85 @@ mod tests {
     fn bubble_pixel(x: u32, y: u32) -> [u8; 4] {
         let bar = [30..34, 38..42, 46..50].iter().any(|r| r.contains(&y)) && (20..60).contains(&x);
         if bar { [255, 255, 255, 255] } else { [40, 120, 240, 255] }
+    }
+
+    fn floating_regression_frame(scroll: u32, button: u32, text: bool, gradient: bool) -> RgbaImage {
+        const WIDTH: u32 = 520;
+        const HEIGHT: u32 = 480;
+        let (x0, y0) = (WIDTH - button - 16, HEIGHT - button - 16);
+        RgbaImage::from_fn(WIDTH, HEIGHT, |x, y| {
+            if (x0..x0 + button).contains(&x) && (y0..y0 + button).contains(&y) {
+                let (bx, by) = (x - x0, y - y0);
+                let px = if gradient {
+                    if bx < 2 || by < 2 || bx + 2 >= button || by + 2 >= button {
+                        [25, 45, 85, 255]
+                    } else {
+                        [180 + (bx * 40 / button) as u8, 70 + (by * 100 / button) as u8, 25, 255]
+                    }
+                } else {
+                    [235, 110, 20, 255]
+                };
+                image::Rgba(px)
+            } else {
+                image::Rgba(if text { text_pixel(x, scroll + y) } else { page_pixel(x, scroll + y) })
+            }
+        })
+    }
+
+    #[test]
+    fn floating_button_short_steps_do_not_stamp_or_change_page_pixels() {
+        const PAGE_HEIGHT: u32 = 3_600;
+        const VIEW_HEIGHT: u32 = 480;
+        let cases = [
+            (64, 42, false, false), (64, 20, false, false), (64, 100, false, false),
+            (64, 42, true, false), (64, 20, true, false), (64, 100, true, false),
+            (80, 42, false, false), (80, 20, false, false), (80, 100, false, false),
+            (80, 42, true, false), (80, 20, true, false), (80, 100, true, false),
+            (64, 42, true, true),
+        ];
+        for (button, step, text, gradient) in cases {
+            let first = floating_regression_frame(0, button, text, gradient);
+            let mut stitcher = Stitcher::new(&first);
+            let (mut pos, end) = (0, PAGE_HEIGHT - VIEW_HEIGHT);
+            while pos < end {
+                pos = (pos + step).min(end);
+                let frame = floating_regression_frame(pos, button, text, gradient);
+                assert_eq!(stitcher.push(&frame), Push::Added, "button={button}, step={step}, text={text}, gradient={gradient}, pos={pos}");
+            }
+            let image = stitcher.finish();
+            assert_eq!(image.height(), PAGE_HEIGHT, "button={button}, step={step}, text={text}, gradient={gradient}");
+            let (x0, y0) = (520 - button - 16, PAGE_HEIGHT - button - 16);
+            let mut mismatches = 0usize;
+            let mut button_pixels = 0usize;
+            for y in 0..PAGE_HEIGHT {
+                for x in 0..520 {
+                    let in_button = (x0..x0 + button).contains(&x) && (y0..y0 + button).contains(&y);
+                    let expected = if in_button {
+                        let (bx, by) = (x - x0, y - y0);
+                        if gradient {
+                            if bx < 2 || by < 2 || bx + 2 >= button || by + 2 >= button {
+                                [25, 45, 85, 255]
+                            } else {
+                                [180 + (bx * 40 / button) as u8, 70 + (by * 100 / button) as u8, 25, 255]
+                            }
+                        } else {
+                            [235, 110, 20, 255]
+                        }
+                    } else if text {
+                        text_pixel(x, y)
+                    } else {
+                        page_pixel(x, y)
+                    };
+                    let actual = image.get_pixel(x, y).0;
+                    mismatches += (actual != expected) as usize;
+                    button_pixels += (actual == [235, 110, 20, 255]) as usize;
+                }
+            }
+            assert_eq!(mismatches, 0, "button={button}, step={step}, text={text}, gradient={gradient}");
+            if !gradient {
+                assert_eq!(button_pixels, (button * button) as usize, "button={button}, step={step}, text={text}");
+            }
+        }
     }
 
     /// How well a capture of [`SimPage::scale`] fits the page, band by band of 30 rows. Each band
