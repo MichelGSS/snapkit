@@ -12,12 +12,12 @@ use image::{ImageFormat, RgbImage, RgbaImage};
 
 /// PDF 1.4 maximum page dimension in points (ISO 32000-1 architectural limit is 14,400 pt).
 const MAX_PDF_PT: f64 = 14_000.0;
-/// Maximum JPEG dimension per side (SOF0 frame header uses 16-bit dimensions).
-const MAX_JPEG_DIM: u32 = 65_535;
+/// Maximum decodable JPEG dimension per side (`JPEG_MAX_DIMENSION` in libjpeg/libjpeg-turbo).
+const MAX_JPEG_DIM: u32 = 65_500;
 /// Maximum WebP dimension per side supported by the encoder.
 const MAX_WEBP_DIM: u32 = 16_383;
-/// Maximum strip height for tall PDF pages (multiple of 16 below `MAX_JPEG_DIM` for clean MCUs).
-const PDF_STRIP_MAX_HEIGHT: u32 = 65_520;
+/// Maximum strip height for tall PDF pages (multiple of 16 <= `MAX_JPEG_DIM` for clean MCUs).
+const PDF_STRIP_MAX_HEIGHT: u32 = 65_488;
 
 fn rgba_rows_to_rgb_white(img: &RgbaImage, y_start: u32, height: u32) -> RgbImage {
     let w = img.width();
@@ -71,8 +71,8 @@ fn check_jpeg_dims(width: u32, height: u32) -> Result<(), String> {
     }
     if width > MAX_JPEG_DIM || height > MAX_JPEG_DIM {
         return Err(t!(
-            "imagem excede o limite do formato JPEG (65 535 px por lado); salve como PNG ou PDF",
-            "image exceeds JPEG format limit (65,535 px per side); save as PNG or PDF"
+            "imagem excede o limite do formato JPEG (65 500 px por lado); salve como PNG ou PDF",
+            "image exceeds JPEG format limit (65,500 px per side); save as PNG or PDF"
         )
         .to_owned());
     }
@@ -117,8 +117,8 @@ pub fn encode_pdf_pages(pages: &[&RgbaImage]) -> Result<Vec<u8>, String> {
         }
         if p.width() > MAX_JPEG_DIM {
             return Err(t!(
-                "largura da imagem excede o limite do PDF (65 535 px); salve como PNG",
-                "image width exceeds PDF limit (65,535 px); save as PNG"
+                "largura da imagem excede o limite do PDF (65 500 px); salve como PNG",
+                "image width exceeds PDF limit (65,500 px); save as PNG"
             )
             .to_owned());
         }
@@ -455,7 +455,7 @@ mod tests {
 
         let jpeg_path = dir.join("existing_big.jpg");
         std::fs::write(&jpeg_path, sentinel).unwrap();
-        let too_tall_jpeg = RgbaImage::from_pixel(4, 65_536, image::Rgba([1, 2, 3, 255]));
+        let too_tall_jpeg = RgbaImage::from_pixel(16, 65_501, image::Rgba([1, 2, 3, 255]));
         assert!(save_image_any(&too_tall_jpeg, &jpeg_path).is_err());
         assert_eq!(std::fs::read(&jpeg_path).unwrap(), sentinel);
 
@@ -485,8 +485,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
 
-        let over_jpeg = RgbaImage::from_pixel(4, 65_536, image::Rgba([10, 20, 30, 255]));
-        let wide_jpeg = RgbaImage::from_pixel(65_536, 4, image::Rgba([10, 20, 30, 255]));
+        let over_jpeg = RgbaImage::from_pixel(16, 65_501, image::Rgba([10, 20, 30, 255]));
+        let wide_jpeg = RgbaImage::from_pixel(65_501, 4, image::Rgba([10, 20, 30, 255]));
         let over_webp = RgbaImage::from_pixel(4, 16_384, image::Rgba([10, 20, 30, 255]));
         let wide_webp = RgbaImage::from_pixel(16_384, 4, image::Rgba([10, 20, 30, 255]));
         let jpg_path = dir.join("too_tall.jpg");
@@ -494,7 +494,7 @@ mod tests {
 
         crate::i18n::set(crate::i18n::Lang::Portuguese);
         let err_jpg_pt = save_image_any(&over_jpeg, &jpg_path).unwrap_err();
-        assert!(err_jpg_pt.contains("65 535") || err_jpg_pt.contains("65535"), "got: {err_jpg_pt}");
+        assert!(err_jpg_pt.contains("65 500") || err_jpg_pt.contains("65500"), "got: {err_jpg_pt}");
         assert!(err_jpg_pt.contains("PNG") && err_jpg_pt.contains("PDF"), "got: {err_jpg_pt}");
         assert!(save_image_any(&wide_jpeg, &jpg_path).is_err());
         assert!(!jpg_path.exists());
@@ -507,7 +507,7 @@ mod tests {
 
         crate::i18n::set(crate::i18n::Lang::English);
         let err_jpg_en = save_image_any(&over_jpeg, &jpg_path).unwrap_err();
-        assert!(err_jpg_en.contains("65,535") || err_jpg_en.contains("65535"), "got: {err_jpg_en}");
+        assert!(err_jpg_en.contains("65,500") || err_jpg_en.contains("65500"), "got: {err_jpg_en}");
         assert!(err_jpg_en.contains("PNG") && err_jpg_en.contains("PDF"), "got: {err_jpg_en}");
 
         let err_webp_en = save_image_any(&over_webp, &webp_path).unwrap_err();
@@ -534,8 +534,22 @@ mod tests {
         assert!(text.contains("14000.00"), "tall page should clamp to MAX_PDF_PT");
         assert!(text.contains("/Im0"), "missing first strip XObject");
         assert!(text.contains("/Im1"), "missing second strip XObject");
-        assert!(text.contains("/Height 65520"), "expected 65520 px first strip");
-        assert!(text.contains("/Height 4480"), "expected 4480 px second strip");
+        let xobject_heights: Vec<u32> = text
+            .split("/Subtype /Image ")
+            .skip(1)
+            .map(|part| {
+                part.split("/Height ")
+                    .nth(1)
+                    .expect("missing /Height")
+                    .split_whitespace()
+                    .next()
+                    .expect("missing height value")
+                    .parse::<u32>()
+                    .expect("invalid height")
+            })
+            .collect();
+        assert_eq!(xobject_heights, vec![65_488, 4_512]);
+        assert!(xobject_heights.iter().all(|&h| h <= 65_500));
 
         let dir = std::env::temp_dir().join(format!("snapkit-export-tallpdf-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -552,6 +566,43 @@ mod tests {
         assert!(multi_text.contains("/Count 2"));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pdf_strips_heights_65501_to_65535_and_rejects_oversized_width() {
+        let mid_tall = RgbaImage::from_pixel(8, 65_510, image::Rgba([25, 110, 200, 255]));
+        let pdf = encode_pdf_pages(&[&mid_tall]).unwrap();
+        verify_pdf_xref(&pdf);
+        let text = String::from_utf8_lossy(&pdf);
+        assert!(text.contains("/Count 1"));
+        assert!(text.contains("/Im0"));
+        assert!(text.contains("/Im1"));
+        let xobject_heights: Vec<u32> = text
+            .split("/Subtype /Image ")
+            .skip(1)
+            .map(|part| {
+                part.split("/Height ")
+                    .nth(1)
+                    .expect("missing /Height")
+                    .split_whitespace()
+                    .next()
+                    .expect("missing height value")
+                    .parse::<u32>()
+                    .expect("invalid height")
+            })
+            .collect();
+        assert_eq!(xobject_heights, vec![65_488, 22]);
+        assert!(xobject_heights.iter().all(|&h| h <= 65_500));
+
+        let wide = RgbaImage::from_pixel(65_501, 4, image::Rgba([10, 20, 30, 255]));
+        crate::i18n::set(crate::i18n::Lang::Portuguese);
+        let err_pt = encode_pdf_pages(&[&wide]).unwrap_err();
+        assert!(err_pt.contains("65 500") && err_pt.contains("PNG"), "got: {err_pt}");
+
+        crate::i18n::set(crate::i18n::Lang::English);
+        let err_en = encode_pdf_pages(&[&wide]).unwrap_err();
+        assert!(err_en.contains("65,500") && err_en.contains("PNG"), "got: {err_en}");
+        crate::i18n::set(crate::i18n::Lang::Portuguese);
     }
 
     #[test]
