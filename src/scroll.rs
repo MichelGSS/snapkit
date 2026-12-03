@@ -195,11 +195,35 @@ fn at_rest(prev: &[u64], next: &[u64]) -> bool {
     let same_informative = informative.iter().filter(|&&i| prev[i] == next[i]).count();
     let mostly_same =
         same * 50 >= n * 49 || (informative.len() >= 16 && same_informative * 4 >= informative.len() * 3);
-    // Content that scrolled under a large fixed part still counts as moving.
+    if !mostly_same {
+        return false;
+    }
+    // Content that scrolled beside or under a large fixed part (a header, a detailed sidebar)
+    // still counts as moving: whole rows moved, or the pieces of any one column did, or most of
+    // the pieces with content in one column changed (a jump too large to overlap). Something
+    // changing in place covers much less of a column.
     let rows = |cells: &[u64]| -> Vec<u64> {
         cells.chunks(CELLS).map(|row| row.iter().fold(0xcbf29ce484222325, |h, &v| (h ^ v).wrapping_mul(0x100000001b3))).collect()
     };
-    mostly_same && !matches!(find_motion(&rows(prev), &rows(next)), Motion::Moved { .. })
+    if matches!(find_motion(&rows(prev), &rows(next)), Motion::Moved { .. }) {
+        return false;
+    }
+    let column = |cells: &[u64], c: usize| -> Vec<u64> { cells.iter().skip(c).step_by(CELLS).copied().collect() };
+    !(0..CELLS).any(|c| {
+        let (a, b) = (column(prev, c), column(next, c));
+        if a == b {
+            return false;
+        }
+        let with_content: Vec<usize> = (1..a.len()).filter(|&i| a[i] != a[i - 1] || b[i] != b[i - 1]).collect();
+        let changed = with_content.iter().filter(|&&i| a[i] != b[i]).count();
+        (with_content.len() >= 8 && changed * 5 >= with_content.len() * 3) || matches!(find_motion(&a, &b), Motion::Moved { .. })
+    })
+}
+
+/// [`cell_signatures`] of a shot turned so that `axis` runs top to bottom: [`at_rest`] only
+/// recognizes scrolling along the height.
+fn rest_signatures(img: &RgbaImage, axis: Axis) -> Vec<u64> {
+    if axis == Axis::Horizontal { cell_signatures(&transpose(img)) } else { cell_signatures(img) }
 }
 
 type Rgb = [u8; 3];
@@ -640,6 +664,25 @@ impl Stitcher {
         (self.rows.len() / (self.width as usize * 4)) as u32
     }
 
+    /// Whether `next` shows content from before the last added shot: the last shot fits it as a
+    /// step forward.
+    fn behind(&self, next: &RgbaImage) -> bool {
+        if next.dimensions() != self.last.dimensions() {
+            return false;
+        }
+        let sigs = row_signatures(next);
+        match find_motion(&sigs, &self.last_sigs) {
+            Motion::Moved { .. } => true,
+            Motion::None => false,
+            Motion::Lost => {
+                let h = self.frame_height as usize;
+                let (top, bottom) = fixed_edges(next, &sigs, &self.last, &self.last_sigs);
+                let (earlier, last) = (sample_lines(next, true, top, h - bottom), sample_lines(&self.last, true, top, h - bottom));
+                estimate_shift(&earlier, &last, false).is_some() || color_shift(&earlier, &last, false).is_some()
+            }
+        }
+    }
+
     pub fn push(&mut self, next: &RgbaImage) -> Push {
         self.push_with(next, true)
     }
@@ -810,20 +853,16 @@ fn turn_wheel<T: ScrollTarget>(target: &mut T, axis: Axis, notches: i32, forward
     }
 }
 
-/// A settled shot, turned so that `axis` runs top to bottom.
+/// A settled shot, turned so that `axis` runs top to bottom: takes shots until two in a row show
+/// the content at rest (end of the scroll animation; see [`at_rest`]). Gives up after a while and
+/// keeps the last one.
 fn grab_along<T: ScrollTarget>(target: &mut T, axis: Axis) -> Result<RgbaImage, String> {
-    let img = grab_stable(target)?;
-    Ok(if axis == Axis::Horizontal { transpose(&img) } else { img })
-}
-
-/// Takes shots until two in a row show the content at rest (end of the scroll animation; see
-/// [`at_rest`]). Gives up after a while and keeps the last one.
-fn grab_stable<T: ScrollTarget>(target: &mut T) -> Result<RgbaImage, String> {
-    let mut last = target.grab()?;
+    let turned = |img: RgbaImage| if axis == Axis::Horizontal { transpose(&img) } else { img };
+    let mut last = turned(target.grab()?);
     let mut last_sigs = cell_signatures(&last);
     for _ in 0..12 {
         target.wait(70);
-        let now = target.grab()?;
+        let now = turned(target.grab()?);
         let sigs = cell_signatures(&now);
         if at_rest(&last_sigs, &sigs) {
             return Ok(now);
@@ -835,20 +874,20 @@ fn grab_stable<T: ScrollTarget>(target: &mut T) -> Result<RgbaImage, String> {
 
 /// Takes the area back to the start (top or left). Returns `false` if Esc was pressed.
 fn scroll_to_start<T: ScrollTarget>(target: &mut T, axis: Axis) -> Result<bool, String> {
-    let mut before = cell_signatures(&target.grab()?);
+    let mut before = rest_signatures(&target.grab()?, axis);
     for _ in 0..60 {
         if target.escape() {
             return Ok(false);
         }
         turn_wheel(target, axis, 10, false);
         target.wait(140);
-        let after = cell_signatures(&target.grab()?);
+        let after = rest_signatures(&target.grab()?, axis);
         if at_rest(&before, &after) {
             break;
         }
         before = after;
     }
-    grab_stable(target)?;
+    grab_along(target, axis)?;
     Ok(true)
 }
 
@@ -972,7 +1011,8 @@ fn strip_inner<T: ScrollTarget>(target: &mut T, axis: Axis) -> Result<(RgbaImage
         turn_wheel(target, axis, notches, true);
         target.wait(120);
         let vote = stepper.may_vote(notches);
-        let mut outcome = push_settled(&mut stitcher, &grab_along(target, axis)?, vote);
+        let mut shot = grab_along(target, axis)?;
+        let mut outcome = push_settled(&mut stitcher, &shot, vote);
         // A shot can be spoiled for a moment (a popup, a hover effect, content still loading):
         // look again before blaming the step.
         let retries = if notches > 1 { 1 } else { 2 };
@@ -981,7 +1021,13 @@ fn strip_inner<T: ScrollTarget>(target: &mut T, axis: Axis) -> Result<(RgbaImage
                 break;
             }
             target.wait(150 * attempt);
-            outcome = push_settled(&mut stitcher, &grab_along(target, axis)?, vote);
+            shot = grab_along(target, axis)?;
+            outcome = push_settled(&mut stitcher, &shot, vote);
+        }
+        if target.escape() {
+            reason = t!("interrompida com Esc", "stopped with Esc").to_owned();
+            stopped_by_esc = true;
+            break;
         }
         match outcome {
             Push::Added => {
@@ -998,8 +1044,13 @@ fn strip_inner<T: ScrollTarget>(target: &mut T, axis: Axis) -> Result<(RgbaImage
                 }
                 target.wait(200);
             }
+            Push::Lost if stitcher.behind(&shot) => {
+                // A step back went further than the step forward had gone (it was cut short at
+                // the end of the page): the next steps forward find the last shot again.
+            }
             Push::Lost if notches > 1 => {
-                // Step too large: go back and try again with smaller steps.
+                // Step too large: go back and try again with smaller steps. Going back may land
+                // before the last shot; see the case above.
                 turn_wheel(target, axis, notches, false);
                 target.wait(120);
                 grab_along(target, axis)?;
@@ -1040,10 +1091,10 @@ fn both_axes<T: ScrollTarget>(target: &mut T) -> Result<(RgbaImage, String), Str
             reason = t!("interrompida com Esc", "stopped with Esc").to_owned();
             break;
         }
-        let before = cell_signatures(&grab_stable(target)?);
+        let before = cell_signatures(&grab_along(target, Axis::Horizontal)?);
         turn_wheel(target, Axis::Horizontal, h_notches, true);
         target.wait(150);
-        if at_rest(&before, &cell_signatures(&grab_stable(target)?)) {
+        if at_rest(&before, &cell_signatures(&grab_along(target, Axis::Horizontal)?)) {
             break; // there's nothing more to the right
         }
     }
@@ -1635,6 +1686,15 @@ mod tests {
         /// A floating button, 80 x 80 px with its corner at this point of the area, that stays put
         /// while the page scrolls under it.
         bubble: Option<(u32, u32)>,
+        /// The page runs left to right: shots come out turned and the wheel turns sideways.
+        horizontal: bool,
+        /// For this long after the end of the page is first shown, every shot comes out garbled.
+        garbled_at_end: u64,
+        /// Esc goes down as soon as a garbled shot is taken.
+        escape_on_garbled: bool,
+        garbled_seen: bool,
+        /// Wheel turns made while Esc was down.
+        turns_after_escape: usize,
     }
 
     impl SimPage {
@@ -1664,6 +1724,11 @@ mod tests {
                 escape_at: None,
                 scale: 1.0,
                 bubble: None,
+                horizontal: false,
+                garbled_at_end: 0,
+                escape_on_garbled: false,
+                garbled_seen: false,
+                turns_after_escape: 0,
             }
         }
 
@@ -1727,7 +1792,7 @@ mod tests {
         /// What the stitched capture should look like: the header once, then the whole page.
         fn expected_pixel(&self, x: u32, y: u32) -> [u8; 4] {
             if y < self.header {
-                [10, 20, (y * 7) as u8, 255]
+                [10, (x * 3) as u8, (y * 7) as u8, 255]
             } else if self.scale != 1.0 {
                 self.scaled_px(x, (y - self.header) as f64)
             } else {
@@ -1738,7 +1803,11 @@ mod tests {
 
     impl ScrollTarget for SimPage {
         fn wheel(&mut self, axis: Axis, notches: i32, forward: bool) {
-            assert_eq!(axis, Axis::Vertical, "the simulated page only scrolls vertically");
+            let along = if self.horizontal { Axis::Horizontal } else { Axis::Vertical };
+            assert_eq!(axis, along, "the simulated page only scrolls one way");
+            if self.escape() {
+                self.turns_after_escape += 1;
+            }
             if forward {
                 if self.last_turn_at != Some(self.clock) {
                     self.forward_turns += 1;
@@ -1769,10 +1838,29 @@ mod tests {
             if pos_f >= self.max_scroll() && self.end_seen_at.is_none() {
                 self.end_seen_at = Some(self.clock);
             }
-            if self.garbled.contains(&self.clock) {
-                return Ok(RgbaImage::from_fn(W, self.view_h, |x, y| image::Rgba(page_pixel(x ^ 0x55, y + 900_000))));
-            }
-            Ok(RgbaImage::from_fn(W, self.view_h, |x, y| {
+            let at_end = self.end_seen_at.is_some_and(|t| self.clock < t + self.garbled_at_end);
+            let shot_img = if self.garbled.contains(&self.clock) || at_end {
+                self.garbled_seen = true;
+                RgbaImage::from_fn(W, self.view_h, |x, y| image::Rgba(page_pixel(x ^ 0x55, y + 900_000)))
+            } else {
+                self.render(shot, pos, pos_f)
+            };
+            Ok(if self.horizontal { transpose(&shot_img) } else { shot_img })
+        }
+
+        fn wait(&mut self, ms: u64) {
+            self.clock += ms;
+        }
+
+        fn escape(&mut self) -> bool {
+            self.escape_at.is_some_and(|n| self.shots >= n) || (self.escape_on_garbled && self.garbled_seen)
+        }
+    }
+
+    impl SimPage {
+        /// The area as it shows the page at `pos` (`pos_f` with fractions), top to bottom.
+        fn render(&self, shot: usize, pos: u32, pos_f: f64) -> RgbaImage {
+            RgbaImage::from_fn(W, self.view_h, |x, y| {
                 if x >= W - 10 {
                     let thumb = y.abs_diff(pos / 40) < 20;
                     return image::Rgba(if thumb { [90, 90, 90, 255] } else { [230, 230, 230, 255] });
@@ -1798,22 +1886,18 @@ mod tests {
                 } else {
                     image::Rgba(self.page_px(x, page_y))
                 }
-            }))
-        }
-
-        fn wait(&mut self, ms: u64) {
-            self.clock += ms;
-        }
-
-        fn escape(&mut self) -> bool {
-            self.escape_at.is_some_and(|n| self.shots >= n)
+            })
         }
     }
 
-    /// Runs the automatic vertical capture on `sim`, prints what it cost and returns the image and
+    /// Runs the automatic capture on `sim` (turned back to top to bottom if it runs sideways), prints what it cost and returns the image and
     /// the reason it stopped.
     fn capture_sim(label: &str, sim: &mut SimPage) -> (RgbaImage, String) {
-        let (img, reason) = run_on(sim, Direction::Vertical).unwrap();
+        let (img, reason) = if sim.horizontal {
+            run_on(sim, Direction::Horizontal).map(|(img, reason)| (transpose(&img), reason)).unwrap()
+        } else {
+            run_on(sim, Direction::Vertical).unwrap()
+        };
         println!(
             "{label}: {} shots, {} wheel turns, {:.1} s simulated, {} px of {} -> {reason}",
             sim.shots,
@@ -2071,6 +2155,84 @@ mod tests {
     }
 
     #[test]
+    fn sim_short_last_step_at_the_end_of_the_page() {
+        // Shots placed by pixel voting or by color keep 3-notch steps; on these pages the last step
+        // moves less than half of one.
+        let cases: [(&str, u32, u32, f64); 4] = [
+            ("sidebar, 7 900 px", 7_900, 60, 1.0),
+            ("sidebar, 7 850 px", 7_850, 60, 1.0),
+            ("animated, 19 900 px", 19_900, 0, 1.0),
+            ("text at 1.25x, 3 990 px", 3_990, 0, 1.25),
+        ];
+        for (label, page_h, sidebar, scale) in cases {
+            let mut sim = SimPage::new(page_h, if scale == 1.0 { 100 } else { 33 });
+            sim.sidebar = sidebar;
+            if label.starts_with("animated") {
+                sim.animated = Some((600, 250..350, 70..130));
+            }
+            if scale != 1.0 {
+                (sim.text, sim.scale) = (true, scale);
+            }
+            let (img, reason) = capture_sim(label, &mut sim);
+            assert_eq!(reason, end_of_scroll(), "{label}");
+            if scale == 1.0 {
+                assert_whole_page(&img, &sim);
+            } else {
+                let expected = sim.length() as f64 * scale;
+                let (_, fitted, drift, _) = fit_to_page(&img, &sim);
+                assert!((img.height() as f64 - expected).abs() <= 2.0 && fitted <= 3.0 && drift <= 2.0, "{label}");
+            }
+        }
+    }
+
+    #[test]
+    fn sim_step_back_past_the_last_shot_is_caught_up() {
+        // The shots are garbled for a moment right when the end of the page shows up: the step is
+        // taken back, further than it went, and the capture has to find its place again.
+        for (page_h, sidebar) in [(20_000, 0), (7_900, 60)] {
+            let mut sim = SimPage::new(page_h, 100);
+            (sim.sidebar, sim.garbled_at_end) = (sidebar, 400);
+            let (img, reason) = capture_sim(&format!("garbled at the end, {page_h} px, sidebar {sidebar}"), &mut sim);
+            assert_eq!(reason, end_of_scroll());
+            assert_whole_page(&img, &sim);
+        }
+    }
+
+    #[test]
+    fn sim_horizontal_capture_beside_a_large_fixed_part() {
+        // Sideways, with 3/4 of the area standing still: the content still moving must not be
+        // taken for the end of the scroll, neither going back to the start nor stitching.
+        let mut sim = SimPage::new(6_000, 100).scrolled_to(3_000);
+        (sim.horizontal, sim.header) = (true, 450);
+        let (img, reason) = capture_sim("sideways, 450 of 600 px fixed", &mut sim);
+        assert_eq!(reason, end_of_scroll());
+        assert_whole_page(&img, &sim);
+    }
+
+    #[test]
+    fn sim_dense_fixed_sidebar_does_not_look_still() {
+        // A detailed fixed sidebar over 85% of the width: scrolling in the rest still counts.
+        let mut sim = SimPage::new(8_000, 100).scrolled_to(3_000);
+        sim.sidebar = 150;
+        let (img, reason) = capture_sim("150 px fixed sidebar", &mut sim);
+        assert_eq!(reason, end_of_scroll());
+        assert_whole_page(&img, &sim);
+    }
+
+    #[test]
+    fn sim_escape_while_retrying_a_lost_shot_stops_at_once() {
+        // Steps of 3 notches (600 px area) and of 1 notch (400 px area).
+        for view_h in [600, 400] {
+            let mut sim = SimPage::new(20_000, 100);
+            sim.view_h = view_h;
+            (sim.garbled, sim.escape_on_garbled) = (3_000..u64::MAX, true);
+            let (_, reason) = capture_sim(&format!("Esc while retrying, {view_h} px area"), &mut sim);
+            assert_eq!(reason, t!("interrompida com Esc", "stopped with Esc"), "{view_h}");
+            assert_eq!(sim.turns_after_escape, 0, "{view_h}: no step back after Esc");
+        }
+    }
+
+    #[test]
     fn sim_fixed_sidebar_keeps_the_proven_step() {
         // 8 050 px: the last step moves only 50 px, far less than the steps before.
         for page_h in [8_000, 8_050] {
@@ -2164,6 +2326,22 @@ mod tests {
             caret.put_pixel(30, y, image::Rgba([0, 0, 0, 255]));
         }
         assert!(at_rest(&cell_signatures(&blank), &cell_signatures(&caret)));
+        // A detailed fixed sidebar over most of the width, the rest scrolling.
+        let beside = |sc: u32| {
+            let mut f = frame(sc, 600, 0, 0);
+            for y in 0..600 {
+                for x in 0..150 {
+                    f.put_pixel(x, y, image::Rgba([(x * 5) as u8, (y * 3) as u8, 77, 255]));
+                }
+            }
+            f
+        };
+        assert!(!at_rest(&cell_signatures(&beside(300)), &cell_signatures(&beside(340))));
+        assert!(!at_rest(&cell_signatures(&beside(300)), &cell_signatures(&beside(2_000))), "a jump with no overlap");
+        // The same, sideways: compared along the axis.
+        let (left, right) = (transpose(&beside(300)), transpose(&beside(340)));
+        assert!(!at_rest(&rest_signatures(&left, Axis::Horizontal), &rest_signatures(&right, Axis::Horizontal)));
+        assert!(at_rest(&rest_signatures(&left, Axis::Horizontal), &rest_signatures(&left, Axis::Horizontal)));
     }
 
     /// Measures what checking for "at rest" costs per shot on a large area: `cargo test
@@ -2211,8 +2389,12 @@ mod tests {
     #[test]
     #[ignore]
     fn real_screen_scroll() {
+        if crate::in_ci() {
+            return;
+        }
         let Ok(spec) = std::env::var("SNAPKIT_SCROLL_RECT") else { return };
         let v: Vec<i32> = spec.split(',').map(|n| n.trim().parse().unwrap()).collect();
+        assert_eq!(v.len(), 4, "SNAPKIT_SCROLL_RECT=left,top,right,bottom");
         platform::enable_per_monitor_dpi();
         let started = std::time::Instant::now();
         let (img, reason) = run((v[0], v[1], v[2], v[3]), Direction::Vertical).unwrap();
