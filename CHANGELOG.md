@@ -4,6 +4,10 @@ All notable changes to SnapKit are listed here. The project follows [Semantic Ve
 
 ## [Unreleased]
 
+### Fixed
+
+- **Auto-redact** now covers sensitive data it used to miss: whole multi-word values after labels such as `Senha:`/`Password:` (not just the first word), tokens after `Bearer`, CPF/CNPJ numbers without punctuation, partially masked or split by OCR (check digits validated), labeled phone numbers without separators, e-mail addresses split into several pieces, and free-form values after `CPF`, `CNPJ`, `RG`, `E-mail` and `Tel` labels. Words read with low OCR confidence are no longer dropped before the scan. Labels stay visible and plain text (dates, versions, prices) is left alone.
+
 ## [0.8.0] - 2026-11-23
 
 ### Added

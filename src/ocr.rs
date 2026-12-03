@@ -146,7 +146,16 @@ pub struct WordBox {
 type Word = WordBox;
 
 /// Recognizes words in `img` and returns their bounding boxes in `img` pixel coordinates.
+#[allow(dead_code)]
 pub fn recognize_boxes(img: &RgbaImage) -> Result<Vec<WordBox>, String> {
+    recognize_boxes_with_confidence(img, false)
+}
+
+fn recognize_sensitive_boxes(img: &RgbaImage) -> Result<Vec<WordBox>, String> {
+    recognize_boxes_with_confidence(img, true)
+}
+
+fn recognize_boxes_with_confidence(img: &RgbaImage, keep_low_confidence: bool) -> Result<Vec<WordBox>, String> {
     if img.width() == 0 || img.height() == 0 {
         return Ok(Vec::new());
     }
@@ -159,7 +168,7 @@ pub fn recognize_boxes(img: &RgbaImage) -> Result<Vec<WordBox>, String> {
         Err(e) => Some(e),
     };
     if let Some(install) = find_tesseract() {
-        match tesseract_words_in_image_coords(&install, img) {
+        match tesseract_words_in_image_coords_inner(&install, img, keep_low_confidence) {
             Ok(words) => return Ok(words),
             Err(e) => last_err = Some(e),
         }
@@ -188,7 +197,7 @@ pub fn has_printed_engine() -> bool {
 /// Scans `img` locally with OCR and returns `(x1, y1, x2, y2)` pixel rectangles covering sensitive
 /// data (emails, API keys/tokens, passwords after labels, credit cards, CPF/CNPJ, phones, IPs).
 pub fn find_sensitive_regions(img: &RgbaImage) -> Result<Vec<(f32, f32, f32, f32)>, String> {
-    let words = recognize_boxes(img)?;
+    let words = recognize_sensitive_boxes(img)?;
     let (iw, ih) = (img.width() as f32, img.height() as f32);
     let raw = detect_sensitive_boxes(&words);
     Ok(raw
@@ -206,7 +215,7 @@ pub fn find_sensitive_regions(img: &RgbaImage) -> Result<Vec<(f32, f32, f32, f32
         .collect())
 }
 
-fn tesseract_words_in_image_coords(install: &TesseractInstall, img: &RgbaImage) -> Result<Vec<Word>, String> {
+fn tesseract_words_in_image_coords_inner(install: &TesseractInstall, img: &RgbaImage, keep_low_confidence: bool) -> Result<Vec<Word>, String> {
     let scale = if img.width() * 3 <= 9000 {
         3
     } else if img.width() * 2 <= 9000 {
@@ -226,7 +235,7 @@ fn tesseract_words_in_image_coords(install: &TesseractInstall, img: &RgbaImage) 
     let pad_x = if eff_w < MIN_SIDE { (MIN_SIDE - eff_w) / 2 } else { 0 } as f32;
     let pad_y = if eff_h < MIN_SIDE { (MIN_SIDE - eff_h) / 2 } else { 0 } as f32;
 
-    let words = tesseract_words(install, img)?;
+    let words = tesseract_words_inner(install, img, keep_low_confidence)?;
     Ok(words
         .into_iter()
         .map(|w| Word {
@@ -289,7 +298,39 @@ fn is_cpf_or_cnpj(s: &str) -> bool {
         && b[10] == b'/'
         && b[15] == b'-'
         && b.iter().enumerate().all(|(i, c)| matches!(i, 2 | 6 | 10 | 15) || c.is_ascii_digit());
-    is_cpf || is_cnpj
+    is_cpf || is_cnpj || valid_unmasked_cpf_or_cnpj(s)
+}
+
+fn valid_unmasked_cpf_or_cnpj(s: &str) -> bool {
+    let digits = s.bytes().filter(u8::is_ascii_digit).collect::<Vec<_>>();
+    let bytes = s.as_bytes();
+    if !matches!(digits.len(), 11 | 14)
+        || bytes.first().is_none_or(|b| !b.is_ascii_digit())
+        || bytes.last().is_none_or(|b| !b.is_ascii_digit())
+        || !bytes.iter().all(|b| b.is_ascii_digit() || matches!(b, b'.' | b'-' | b'/'))
+        || digits.iter().all(|d| *d == digits[0])
+    { return false; }
+    match digits.len() {
+        11 => {
+            let check = |slice: &[u8], start: u8| -> u8 {
+                let sum: u32 = slice.iter().enumerate().map(|(i, d)| (d - b'0') as u32 * (start as usize - i) as u32).sum();
+                let rem = sum % 11;
+                if rem < 2 { 0 } else { (11 - rem) as u8 }
+            };
+            check(&digits[..9], 10) == digits[9] - b'0' && check(&digits[..10], 11) == digits[10] - b'0'
+        }
+        14 => {
+            let check = |slice: &[u8], weights: &[u8]| -> u8 {
+                let sum: u32 = slice.iter().zip(weights).map(|(d, w)| (d - b'0') as u32 * *w as u32).sum();
+                let rem = sum % 11;
+                if rem < 2 { 0 } else { (11 - rem) as u8 }
+            };
+            const W1: [u8; 12] = [5,4,3,2,9,8,7,6,5,4,3,2];
+            const W2: [u8; 13] = [6,5,4,3,2,9,8,7,6,5,4,3,2];
+            check(&digits[..12], &W1) == digits[12] - b'0' && check(&digits[..13], &W2) == digits[13] - b'0'
+        }
+        _ => false,
+    }
 }
 
 fn is_api_key_or_token(s: &str) -> bool {
@@ -371,7 +412,32 @@ fn is_secret_label(s: &str) -> bool {
             | "token"
             | "bearer"
             | "chave"
+            | "authorization"
+            | "cpf" | "cnpj" | "rg" | "email" | "e-mail" | "tel" | "telefone" | "celular" | "fone" | "phone" | "mobile" | "whatsapp"
     )
+}
+
+fn is_phone_label(s: &str) -> bool {
+    matches!(trim_token(s).trim_end_matches([':', '=']).to_ascii_lowercase().as_str(), "tel" | "telefone" | "celular" | "fone" | "phone" | "mobile" | "whatsapp")
+}
+
+fn starts_sensitive_label(row: &[&WordBox], index: usize) -> bool {
+    let Some(word) = row.get(index) else { return false; };
+    let text = trim_token(&word.text);
+    let has_delimiter = text.ends_with([':', '=']) || row.get(index + 1).is_some_and(|next| matches!(next.text.as_str(), ":" | "="));
+    if is_secret_label(text) && (has_delimiter || (text.eq_ignore_ascii_case("bearer") && index + 1 < row.len())) { return true; }
+
+    let clean = text.trim_end_matches([':', '=']).to_ascii_lowercase();
+    if clean == "api" && let Some(next) = row.get(index + 1) {
+        let next_text = trim_token(&next.text);
+        let next_clean = next_text.trim_end_matches([':', '=']).to_ascii_lowercase();
+        if matches!(next_clean.as_str(), "key" | "token" | "secret")
+            && (next_text.ends_with([':', '=']) || row.get(index + 2).is_some_and(|value| matches!(value.text.as_str(), ":" | "="))) { return true; }
+    }
+    index > 0
+        && row[index - 1].text.eq_ignore_ascii_case("api")
+        && matches!(clean.as_str(), "key" | "token" | "secret")
+        && has_delimiter
 }
 
 fn luhn_valid(digits: &[u8]) -> bool {
@@ -447,9 +513,22 @@ pub fn detect_sensitive_boxes(words: &[WordBox]) -> Vec<(f32, f32, f32, f32)> {
             // Split email across adjacent tokens (e.g. "user@" + "domain.com")
             if i + 1 < n && row[i + 1].x - (row[i].x + row[i].w) < line_h * 1.2 {
                 let pair = format!("{}{}", row[i].text, row[i + 1].text);
-                if is_email(&pair) {
+                let token_email = is_email(&row[i].text) || is_email(&row[i + 1].text);
+                if !token_email && is_email(&pair) {
                     hits.push(span_box(&row[i..=i + 1]));
                 }
+                if i + 2 < n && row[i + 2].x - (row[i + 1].x + row[i + 1].w) < line_h * 1.2 {
+                    let triple = format!("{}{}{}", row[i].text, row[i + 1].text, row[i + 2].text);
+                    let any_email = (i..=i + 2).any(|idx| is_email(&row[idx].text))
+                        || is_email(&format!("{}{}", row[i].text, row[i + 1].text))
+                        || is_email(&format!("{}{}", row[i + 1].text, row[i + 2].text));
+                    if !any_email && is_email(&triple) { hits.push(span_box(&row[i..=i + 2])); }
+                }
+            }
+            for end in i + 1..(i + 4).min(n) {
+                if row[end].x - (row[end - 1].x + row[end - 1].w) > line_h * 1.2 { break; }
+                let joined = row[i..=end].iter().map(|w| w.text.as_str()).collect::<String>();
+                if is_cpf_or_cnpj(&joined) { hits.push(span_box(&row[i..=end])); break; }
             }
             // Key: Value secret label (e.g. "Password: mySecret123" or "API Key : sk_123")
             let raw_trim = trim_token(t);
@@ -459,14 +538,21 @@ pub fn detect_sensitive_boxes(words: &[WordBox]) -> Vec<(f32, f32, f32, f32)> {
                     Some(i + 1)
                 } else if i + 1 < n && matches!(row[i + 1].text.as_str(), ":" | "=") {
                     Some(i + 2)
+                } else if raw_trim.eq_ignore_ascii_case("bearer") {
+                    Some(i + 1)
                 } else {
                     None
                 };
                 if let Some(vi) = val_idx.take().filter(|&vi| vi < n) {
-                    let val_tok = trim_token(&row[vi].text);
-                    if !val_tok.is_empty() && !is_secret_label(val_tok) {
-                        hits.push(span_box(&row[vi..=vi]));
-                    }
+                    let mut end = vi;
+                    while end + 1 < n && row[end + 1].x - (row[end].x + row[end].w) <= line_h * 2.5 && !starts_sensitive_label(&row, end + 1) { end += 1; }
+                    if !starts_sensitive_label(&row, vi) && !trim_token(&row[vi].text).is_empty() { hits.push(span_box(&row[vi..=end])); }
+                } else if is_phone_label(t) && i + 1 < n {
+                    let value = &row[i + 1];
+                    let digits = value.text.trim();
+                    if row[i + 1].x - (row[i].x + row[i].w) <= line_h * 2.5
+                        && digits.chars().all(|c| c.is_ascii_digit())
+                        && (10..=13).contains(&digits.len()) { hits.push(span_box(&row[i + 1..=i + 1])); }
                 }
             } else if i >= 1
                 && row[i - 1].text.eq_ignore_ascii_case("api")
@@ -483,7 +569,9 @@ pub fn detect_sensitive_boxes(words: &[WordBox]) -> Vec<(f32, f32, f32, f32)> {
                     None
                 };
                 if let Some(vi) = next_i.filter(|&vi| vi < n) {
-                    hits.push(span_box(&row[vi..=vi]));
+                    let mut end = vi;
+                    while end + 1 < n && row[end + 1].x - (row[end].x + row[end].w) <= line_h * 2.5 && !starts_sensitive_label(&row, end + 1) { end += 1; }
+                    if !starts_sensitive_label(&row, vi) && !trim_token(&row[vi].text).is_empty() { hits.push(span_box(&row[vi..=end])); }
                 }
             }
 
@@ -616,19 +704,14 @@ fn tesseract_languages_in(tessdata: &Path) -> String {
 
 fn tesseract_words(install: &TesseractInstall, img: &RgbaImage) -> Result<Vec<Word>, String> {
     // Scaling 3× helps Tesseract the most with screen text; the cap avoids giant images.
-    let scale = if img.width() * 3 <= 9000 {
-        3
-    } else if img.width() * 2 <= 9000 {
-        2
-    } else {
-        1
-    };
+    tesseract_words_inner(install, img, false)
+}
+
+fn tesseract_words_inner(install: &TesseractInstall, img: &RgbaImage, keep_low_confidence: bool) -> Result<Vec<Word>, String> {
+    let scale = if img.width() * 3 <= 9000 { 3 } else if img.width() * 2 <= 9000 { 2 } else { 1 };
     let prepared = prepare(img, scale, 30_000);
     let langs = tesseract_languages_in(&install.tessdata);
-    if langs.is_empty() {
-        return Err(t!("nenhum idioma em tessdata", "no language in tessdata").to_owned());
-    }
-
+    if langs.is_empty() { return Err(t!("nenhum idioma em tessdata", "no language in tessdata").to_owned()); }
     static NEXT_ID: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let run_id = NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let mut words = Vec::new();
@@ -651,7 +734,8 @@ fn tesseract_words(install: &TesseractInstall, img: &RgbaImage) -> Result<Vec<Wo
         if !output.status.success() {
             return Err(String::from_utf8_lossy(&output.stderr).into_owned());
         }
-        words.extend(parse_tsv(&String::from_utf8_lossy(&output.stdout)).into_iter().map(|mut w| {
+        let parsed = if keep_low_confidence { parse_tsv_for_redaction(&String::from_utf8_lossy(&output.stdout)) } else { parse_tsv(&String::from_utf8_lossy(&output.stdout)) };
+        words.extend(parsed.into_iter().map(|mut w| {
             w.y += top as f32;
             w
         }));
@@ -662,6 +746,14 @@ fn tesseract_words(install: &TesseractInstall, img: &RgbaImage) -> Result<Vec<Wo
 /// Reads Tesseract's TSV output. Only level 5 rows are words: `level page block paragraph line word
 /// left top width height confidence text`.
 fn parse_tsv(tsv: &str) -> Vec<Word> {
+    parse_tsv_with_confidence(tsv, false)
+}
+
+fn parse_tsv_for_redaction(tsv: &str) -> Vec<Word> {
+    parse_tsv_with_confidence(tsv, true)
+}
+
+fn parse_tsv_with_confidence(tsv: &str, keep_low_confidence: bool) -> Vec<Word> {
     tsv.lines()
         .filter_map(|line| {
             let cols: Vec<&str> = line.split('\t').collect();
@@ -670,7 +762,8 @@ fn parse_tsv(tsv: &str) -> Vec<Word> {
             }
             let num = |i: usize| cols[i].trim().parse::<f32>().ok();
             let text = cols[11].trim();
-            if text.is_empty() || num(10)? < MIN_CONFIDENCE {
+            let confidence = num(10)?;
+            if text.is_empty() || confidence < 0.0 || (!keep_low_confidence && confidence < MIN_CONFIDENCE) {
                 return None;
             }
             Some(Word { x: num(6)?, y: num(7)?, w: num(8)?, h: num(9)?, text: text.to_owned() })
@@ -910,6 +1003,114 @@ mod tests {
         assert_eq!(words.len(), 2, "{words:?}");
         assert_eq!(words[0], Word { x: 30.0, y: 40.0, w: 120.0, h: 22.0, text: "host:".into() });
         assert_eq!(words[1].text, "ação");
+    }
+
+    #[test]
+    fn redact_tsv_keeps_low_confidence_words_but_copy_text_filter_does_not() {
+        let tsv = "5\t1\t1\t1\t1\t1\t0\t0\t60\t20\t90\tEmail:\n\
+                   5\t1\t1\t1\t1\t2\t70\t0\t50\t20\t12\tuser@\n\
+                   5\t1\t1\t1\t1\t3\t130\t0\t90\t20\t15\texample.com";
+        assert_eq!(parse_tsv(tsv).len(), 1);
+        assert_eq!(parse_tsv_for_redaction(tsv).len(), 3);
+        assert!(parse_tsv_for_redaction("5\t1\t1\t1\t1\t1\t0\t0\t60\t20\t-1\tinvalid").is_empty());
+    }
+
+    #[test]
+    fn redact_detector_covers_seven_leaks_and_rejects_common_text() {
+        let words = vec![
+            word(0, 0, "Senha:"), word(8, 0, "minha"), word(14, 0, "senha"), word(20, 0, "secreta"),
+            word(0, 1, "Authorization:"), word(12, 1, "Bearer"), word(20, 1, "abc123xyz"),
+            word(0, 2, "CPF:"), word(6, 2, "12345678909"),
+            word(0, 3, "CNPJ:"), word(6, 3, "11222333000181"),
+            word(0, 4, "CPF:"), word(6, 4, "123.456.789"), word(18, 4, "-"), word(20, 4, "09"),
+            word(0, 5, "Tel:"), word(5, 5, "11987654321"),
+            word(0, 6, "Email:"), word(7, 6, "user"), word(12, 6, "@"), word(14, 6, "domain.com"),
+            word(0, 7, "RG:"), word(5, 7, "AB12O"),
+            word(0, 8, "Clique"), word(8, 8, "em"), word(12, 8, "Salvar"), word(20, 8, "2026"),
+            word(0, 9, "Data"), word(5, 9, "03/12/2026"),
+            word(0, 10, "versão"), word(7, 10, "0.8.0"),
+            word(0, 11, "Preço"), word(6, 11, "R$"), word(9, 11, "1.234,56"),
+            word(0, 12, "Pedido"), word(7, 12, "12345"),
+            word(0, 13, "Página"), word(7, 13, "2"), word(9, 13, "de"), word(12, 13, "10"),
+            word(0, 14, "Senha"),
+            word(0, 15, "https://example.com/about"),
+        ];
+        let boxes = detect_sensitive_boxes(&words);
+        assert_eq!(boxes.len(), 8, "{boxes:?}");
+    }
+
+    #[test]
+    fn redact_value_label_covers_the_full_value_span() {
+        let boxes = detect_sensitive_boxes(&[word(0, 0, "Senha:"), word(8, 0, "minha"), word(14, 0, "senha"), word(20, 0, "secreta")]);
+        assert_eq!(boxes, vec![(80.0, 3.0, 270.0, 17.0)]);
+    }
+
+    #[test]
+    fn redact_bearer_without_colon_captures_following_opaque_token() {
+        let boxes = detect_sensitive_boxes(&[word(0, 0, "Bearer"), word(8, 0, "abc123xyz")]);
+        assert_eq!(boxes.len(), 1);
+        assert_eq!(boxes[0].0, 80.0);
+    }
+
+    #[test]
+    fn redact_unmasked_and_split_cpf_cnpj_require_valid_check_digits() {
+        assert!(is_cpf_or_cnpj("12345678909"));
+        assert!(is_cpf_or_cnpj("11222333000181"));
+        assert!(is_cpf_or_cnpj("123456789-09"));
+        assert!(is_cpf_or_cnpj("11222333/0001-81"));
+        assert!(!is_cpf_or_cnpj("12345678900"));
+        let boxes = detect_sensitive_boxes(&[word(0, 0, "123.456.789"), word(12, 0, "-"), word(14, 0, "09")]);
+        assert_eq!(boxes.len(), 1);
+        assert_eq!(boxes[0].0, 0.0);
+        assert_eq!(detect_sensitive_boxes(&[word(0, 0, "123456789"), word(10, 0, "-09")]).len(), 1);
+        assert!(!is_cpf_or_cnpj("123456789-00"));
+    }
+
+    #[test]
+    fn redact_unseparated_phone_needs_a_phone_label() {
+        let unlabeled = detect_sensitive_boxes(&[word(0, 0, "11987654321")]);
+        let labeled = detect_sensitive_boxes(&[word(0, 1, "Tel:"), word(5, 1, "11987654321")]);
+        assert!(unlabeled.is_empty());
+        assert_eq!(labeled.len(), 1);
+        assert_eq!(detect_sensitive_boxes(&[word(0, 2, "WhatsApp"), word(10, 2, "11987654321")]).len(), 1);
+        assert!(detect_sensitive_boxes(&[word(0, 3, "WhatsApp"), word(10, 3, "Web")]).is_empty());
+    }
+
+    #[test]
+    fn redact_three_token_email_is_joined() {
+        let boxes = detect_sensitive_boxes(&[word(0, 0, "user"), word(5, 0, "@"), word(7, 0, "example.com")]);
+        assert_eq!(boxes.len(), 1);
+        assert_eq!(boxes[0], (0.0, 3.0, 180.0, 17.0));
+        let second_split = detect_sensitive_boxes(&[word(0, 1, "user@"), word(6, 1, "domain"), word(13, 1, ".com")]);
+        assert_eq!(second_split.len(), 1);
+    }
+
+    #[test]
+    fn redact_email_joining_does_not_absorb_neighboring_words() {
+        let boxes = detect_sensitive_boxes(&[word(0, 0, "Envie"), word(6, 0, "para"), word(11, 0, "user@domain.com"), word(27, 0, "hoje"), word(32, 0, "cedo")]);
+        assert_eq!(boxes, vec![(110.0, 3.0, 260.0, 17.0)]);
+    }
+
+    #[test]
+    fn redact_empty_labels_do_not_consume_the_next_label() {
+        let boxes = detect_sensitive_boxes(&[word(0, 0, "Email:"), word(8, 0, "Senha:"), word(16, 0, "RG:"), word(21, 0, "12345")]);
+        assert_eq!(boxes, vec![(210.0, 3.0, 260.0, 17.0)]);
+    }
+
+    #[test]
+    fn redact_two_word_labels_and_separate_colons_stop_at_label_boundaries() {
+        let boxes = detect_sensitive_boxes(&[word(0, 0, "API"), word(4, 0, "Key"), word(7, 0, ":"), word(9, 0, "secretvalue"), word(22, 0, "Tel"), word(25, 0, ":"), word(27, 0, "RG"), word(30, 0, ":"), word(32, 0, "AB123")]);
+        assert_eq!(boxes.len(), 2);
+        assert!(boxes.iter().all(|b| b.0 >= 90.0));
+    }
+
+    #[test]
+    fn redact_personal_data_labels_cover_unusual_values() {
+        for label in ["CPF:", "CNPJ:", "RG:", "E-mail:", "Email:", "Tel:"] {
+            let boxes = detect_sensitive_boxes(&[word(0, 0, label), word(8, 0, "AB12O")]);
+            assert_eq!(boxes.len(), 1, "label {label}");
+            assert_eq!(boxes[0].0, 80.0, "label {label}");
+        }
     }
 
     #[test]
