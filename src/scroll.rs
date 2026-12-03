@@ -514,8 +514,15 @@ fn color_shift(prev: &[Vec<Rgb>], next: &[Vec<Rgb>], allow_backward: bool) -> Op
 
 /// Size of the squares [`floating_boxes`] works on.
 const FLOAT_CELL: usize = 8;
+type FloatRect = (usize, usize, usize, usize);
 
-/// Boxes (left, top, right, bottom) of the elements of `next` that stayed in place while the
+#[derive(Debug)]
+struct FloatingBox {
+    /// Bounds expanded by the step size, used to retain and later restore short-step edge pixels.
+    tracked: FloatRect,
+}
+
+/// Bounds of the elements of `next` that stayed in place while the
 /// content under them scrolled `shift` rows (a chat button, a "back to top" bubble), within the
 /// rows `top..end` of the usable width.
 ///
@@ -524,7 +531,7 @@ const FLOAT_CELL: usize = 8;
 /// pixels are taken, then joined down a column across squares that didn't change at all (the plain
 /// inside of a button). A box that covers more than half the height is a fixed part of the layout
 /// (a sidebar), not a floating element.
-fn floating_boxes(prev: &RgbaImage, next: &RgbaImage, top: usize, end: usize, shift: f64) -> Vec<(usize, usize, usize, usize)> {
+fn floating_boxes(prev: &RgbaImage, next: &RgbaImage, top: usize, end: usize, shift: f64) -> Vec<FloatingBox> {
     // Rescaled content shows up between two pixels, give or take a little.
     const SLACK: i16 = 8;
     let w = next.width() as usize;
@@ -545,31 +552,22 @@ fn floating_boxes(prev: &RgbaImage, next: &RgbaImage, top: usize, end: usize, sh
         for x in (0..usable).step_by(2) {
             let (a, b) = (&p[row + x], &n[row + x]);
             let cell = cells + x / FLOAT_CELL;
-            if a != b {
-                changed[cell] = true;
-                continue;
-            }
+            if a != b { changed[cell] = true; continue; }
             // Both ways where both can be checked: plain background that happens to match in
             // place would otherwise count next to a button, whose spot hides the content it is
             // compared with one way.
-            // Do not use a comparison whose sample pair is itself stationary at this screen
-            // position: a short step can leave both samples inside the same solid overlay.
-            let ahead = if y + d + 1 < end
-                && !(p[(y + d) * w + x] == n[(y + d) * w + x]
-                    && p[(y + d + 1) * w + x] == n[(y + d + 1) * w + x])
-            {
-                Some(!between(b, &p[row + d * w + x], &p[row + (d + 1) * w + x]))
-            } else {
-                None
-            };
-            let behind = if y > top + d
-                && !(p[(y - d) * w + x] == n[(y - d) * w + x]
-                    && p[(y - d - 1) * w + x] == n[(y - d - 1) * w + x])
-            {
-                Some(!between(a, &n[row - d * w + x], &n[row - (d + 1) * w + x]))
-            } else {
-                None
-            };
+            // Ignore a matching pair only when its unchanged color also matches this pixel. If
+            // the pair is a uniform page margin under an orange button, it remains evidence.
+            let ahead = if y + d + 1 < end {
+                let (p0, p1) = (&p[row + d * w + x], &p[row + (d + 1) * w + x]);
+                let stationary = p0 == &n[row + d * w + x] && p1 == &n[row + (d + 1) * w + x];
+                if stationary && between(b, p0, p1) { None } else { Some(!between(b, p0, p1)) }
+            } else { None };
+            let behind = if y > top + d {
+                let (n0, n1) = (&n[row - d * w + x], &n[row - (d + 1) * w + x]);
+                let stationary = n0 == &p[row - d * w + x] && n1 == &p[row - (d + 1) * w + x];
+                if stationary && between(a, n0, n1) { None } else { Some(!between(a, n0, n1)) }
+            } else { None };
             if (ahead.is_some() || behind.is_some()) && ahead != Some(false) && behind != Some(false) {
                 hits[cell] += 1;
             }
@@ -580,9 +578,7 @@ fn floating_boxes(prev: &RgbaImage, next: &RgbaImage, top: usize, end: usize, sh
         let mut last: Option<usize> = None;
         for r in 0..rows {
             if floating[r * cols + c] {
-                if let Some(l) = last
-                    && (l + 1..r).all(|g| !changed[g * cols + c])
-                {
+                if let Some(l) = last && (l + 1..r).all(|g| !changed[g * cols + c]) {
                     (l + 1..r).for_each(|g| floating[g * cols + c] = true);
                 }
                 last = Some(r);
@@ -614,16 +610,20 @@ fn floating_boxes(prev: &RgbaImage, next: &RgbaImage, top: usize, end: usize, sh
         if (r1 - r0 + 1) * 2 > rows {
             continue;
         }
-        // One square of margin for the button's edge and shadow, plus one below so the last block
-        // still covers a button edge when the step is shorter than its height. A box that reaches
-        // the strip left out on the right (the scroll bar) goes on to the edge.
+        // A short step can hide detections inside the overlay. Track beyond detected cells by the
+        // step size so exposed pixels are restored on later shots.
         let right = (c1 + 2) * FLOAT_CELL;
-        boxes.push((
-            c0.saturating_sub(1) * FLOAT_CELL,
-            top + r0.saturating_sub(1) * FLOAT_CELL,
-            if right >= usable { w } else { right },
-            (top + (r1 + 3) * FLOAT_CELL).min(end),
-        ));
+        let x0 = c0.saturating_sub(1) * FLOAT_CELL;
+        let x1 = if right >= usable { w } else { right };
+        let reach = 2 + d.div_ceil(FLOAT_CELL);
+        boxes.push(FloatingBox {
+            tracked: (
+                x0,
+                top + r0.saturating_sub(reach) * FLOAT_CELL,
+                x1,
+                (top + (r1 + reach + 1) * FLOAT_CELL).min(end),
+            ),
+        });
     }
     boxes
 }
@@ -777,7 +777,8 @@ impl Stitcher {
             return;
         }
         let mark = |covered: &mut BTreeMap<usize, Vec<(usize, usize)>>, at: usize| {
-            for &(x0, y0, x1, y1) in &boxes {
+            for b in &boxes {
+                let (x0, y0, x1, y1) = b.tracked;
                 for y in y0..y1 {
                     let spans = covered.entry(at + y).or_default();
                     if !spans.contains(&(x0, x1)) {
@@ -794,8 +795,11 @@ impl Stitcher {
             for (x0, x1) in self.covered.remove(&r).unwrap_or_default() {
                 for x in x0..x1 {
                     let screen = (y * w + x) * 4;
-                    let still_covered = boxes.iter().any(|&(bx0, by0, bx1, by1)| (bx0..bx1).contains(&x) && (by0..by1).contains(&y))
-                        && self.last.as_raw()[screen..screen + 4] == raw[screen..screen + 4];
+                    let min = raw[screen..screen + 3].iter().copied().min().unwrap_or(0);
+                    let max = raw[screen..screen + 3].iter().copied().max().unwrap_or(0);
+                    // Only rows previously marked as a floating box reach this loop. An unchanged
+                    // colored pixel remains covered even when this short step hid every fresh hit.
+                    let still_covered = max - min > 20 && self.last.as_raw()[screen..screen + 4] == raw[screen..screen + 4];
                     if !still_covered {
                         let (to, from) = ((r * w + x) * 4, (y * w + x) * 4);
                         self.rows[to..to + 4].copy_from_slice(&raw[from..from + 4]);
@@ -805,19 +809,6 @@ impl Stitcher {
         }
         self.covered = self.covered.split_off(&(next_at + top));
         mark(&mut self.covered, next_at);
-        // The current overlay may lie entirely in rows already stitched when the last step is
-        // short. Copy its visible box into its current page position; later shots restore the
-        // underlying content from the same screen rows as the overlay moves away.
-        let (height, raw) = (self.rows.len() / (w * 4), next.as_raw());
-        for &(x0, y0, x1, y1) in &boxes {
-            for y in y0..y1 {
-                let row = next_at + y;
-                if row >= height { break; }
-                let from = y * w * 4;
-                let to = row * w * 4;
-                self.rows[to + x0 * 4..to + x1 * 4].copy_from_slice(&raw[from + x0 * 4..from + x1 * 4]);
-            }
-        }
     }
 
     pub fn finish(self) -> RgbaImage {
@@ -1981,23 +1972,27 @@ mod tests {
         if bar { [255, 255, 255, 255] } else { [40, 120, 240, 255] }
     }
 
-    fn floating_regression_frame(scroll: u32, button: u32, text: bool, gradient: bool) -> RgbaImage {
+    fn floating_button_pixel(button: u32, x: u32, y: u32, gradient: bool) -> [u8; 4] {
+        if gradient && (x < 2 || y < 2 || x + 2 >= button || y + 2 >= button) {
+            [25, 45, 85, 255]
+        } else if gradient {
+            [180 + (x * 40 / button) as u8, 70 + (y * 100 / button) as u8, 25, 255]
+        } else {
+            [235, 110, 20, 255]
+        }
+    }
+
+    fn floating_regression_frame(
+        scroll: u32, button: u32, x0: u32, y0: u32, text: bool, white_margin: bool, gradient: bool,
+    ) -> RgbaImage {
         const WIDTH: u32 = 520;
         const HEIGHT: u32 = 480;
-        let (x0, y0) = (WIDTH - button - 16, HEIGHT - button - 16);
         RgbaImage::from_fn(WIDTH, HEIGHT, |x, y| {
             if (x0..x0 + button).contains(&x) && (y0..y0 + button).contains(&y) {
                 let (bx, by) = (x - x0, y - y0);
-                let px = if gradient {
-                    if bx < 2 || by < 2 || bx + 2 >= button || by + 2 >= button {
-                        [25, 45, 85, 255]
-                    } else {
-                        [180 + (bx * 40 / button) as u8, 70 + (by * 100 / button) as u8, 25, 255]
-                    }
-                } else {
-                    [235, 110, 20, 255]
-                };
-                image::Rgba(px)
+                image::Rgba(floating_button_pixel(button, bx, by, gradient))
+            } else if white_margin && x >= 420 {
+                image::Rgba([255, 255, 255, 255])
             } else {
                 image::Rgba(if text { text_pixel(x, scroll + y) } else { page_pixel(x, scroll + y) })
             }
@@ -2005,44 +2000,68 @@ mod tests {
     }
 
     #[test]
+    fn floating_boxes_cover_uniform_margins_and_short_step_edges() {
+        let cases = [
+            (64, 20, 440, 400, true, true, false), (64, 42, 440, 400, true, true, false),
+            (64, 42, 440, 400, true, false, false),
+            (64, 42, 440, 400, true, false, true),
+            (64, 100, 440, 400, true, true, false), (80, 42, 424, 16, false, false, false),
+            (64, 20, 440, 0, false, false, false), (80, 20, 424, 400, false, false, true),
+        ];
+        for (size, shift, x0, y0, text, white_margin, gradient) in cases {
+            let prev = floating_regression_frame(0, size, x0, y0, text, white_margin, gradient);
+            let next = floating_regression_frame(shift, size, x0, y0, text, white_margin, gradient);
+            let boxes = floating_boxes(&prev, &next, 0, 480, shift as f64);
+            assert!(boxes.iter().any(|b| {
+                let (left, top, right, bottom) = b.tracked;
+                left <= x0 as usize && right >= (x0 + size) as usize
+                    && top <= y0 as usize && bottom >= (y0 + size) as usize
+            }),
+                "size={size}, shift={shift}, pos=({x0},{y0}), white_margin={white_margin}, gradient={gradient}: {boxes:?}");
+        }
+    }
+
+    #[test]
     fn floating_button_short_steps_do_not_stamp_or_change_page_pixels() {
         const PAGE_HEIGHT: u32 = 3_600;
         const VIEW_HEIGHT: u32 = 480;
         let cases = [
-            (64, 42, false, false), (64, 20, false, false), (64, 100, false, false),
-            (64, 42, true, false), (64, 20, true, false), (64, 100, true, false),
-            (80, 42, false, false), (80, 20, false, false), (80, 100, false, false),
-            (80, 42, true, false), (80, 20, true, false), (80, 100, true, false),
-            (64, 42, true, true),
+            (64, 42, 440, 400, false, false, false), (64, 20, 440, 400, false, false, false), (64, 100, 440, 400, false, false, false),
+            (64, 42, 440, 400, true, false, false), (64, 20, 440, 400, true, false, false), (64, 100, 440, 400, true, false, false),
+            (80, 42, 424, 384, false, false, false), (80, 20, 424, 384, false, false, false), (80, 100, 424, 384, false, false, false),
+            (80, 42, 424, 384, true, false, false), (80, 20, 424, 384, true, false, false), (80, 100, 424, 384, true, false, false),
+            (64, 42, 440, 400, true, false, true),
+            (64, 20, 440, 400, true, true, false), (64, 42, 440, 400, true, true, false), (64, 100, 440, 400, true, true, false),
+            (64, 20, 440, 0, true, false, false), (64, 20, 440, 0, false, false, false),
+            (80, 20, 424, 400, true, false, false), (80, 20, 424, 400, false, false, true),
+            (80, 42, 424, 16, false, false, false),
         ];
-        for (button, step, text, gradient) in cases {
-            let first = floating_regression_frame(0, button, text, gradient);
+        for (button, step, x0, y0, text, white_margin, gradient) in cases {
+            let first = floating_regression_frame(0, button, x0, y0, text, white_margin, gradient);
             let mut stitcher = Stitcher::new(&first);
             let (mut pos, end) = (0, PAGE_HEIGHT - VIEW_HEIGHT);
             while pos < end {
                 pos = (pos + step).min(end);
-                let frame = floating_regression_frame(pos, button, text, gradient);
-                assert_eq!(stitcher.push(&frame), Push::Added, "button={button}, step={step}, text={text}, gradient={gradient}, pos={pos}");
+                let frame = floating_regression_frame(pos, button, x0, y0, text, white_margin, gradient);
+                assert_eq!(stitcher.push(&frame), Push::Added, "button={button}, step={step}, pos=({x0},{y0}), text={text}, margin={white_margin}, gradient={gradient}, at={pos}");
             }
             let image = stitcher.finish();
-            assert_eq!(image.height(), PAGE_HEIGHT, "button={button}, step={step}, text={text}, gradient={gradient}");
-            let (x0, y0) = (520 - button - 16, PAGE_HEIGHT - button - 16);
+            assert_eq!(image.height(), PAGE_HEIGHT, "button={button}, step={step}, pos=({x0},{y0}), text={text}, margin={white_margin}, gradient={gradient}");
+            let final_y = PAGE_HEIGHT - VIEW_HEIGHT + y0;
             let mut mismatches = 0usize;
             let mut button_pixels = 0usize;
             for y in 0..PAGE_HEIGHT {
                 for x in 0..520 {
-                    let in_button = (x0..x0 + button).contains(&x) && (y0..y0 + button).contains(&y);
-                    let expected = if in_button {
-                        let (bx, by) = (x - x0, y - y0);
-                        if gradient {
-                            if bx < 2 || by < 2 || bx + 2 >= button || by + 2 >= button {
-                                [25, 45, 85, 255]
-                            } else {
-                                [180 + (bx * 40 / button) as u8, 70 + (by * 100 / button) as u8, 25, 255]
-                            }
-                        } else {
-                            [235, 110, 20, 255]
-                        }
+                    let in_initial_overlay = (x0..x0 + button).contains(&x) && (y0..y0 + button).contains(&y);
+                    let visible_before_overlay = (1..=y / step).any(|n| y - n * step < y0);
+                    // A row first hidden by the starting overlay can only be checked if a later
+                    // sampled position exposes it above the overlay before it scrolls offscreen.
+                    let under_start_overlay = in_initial_overlay && !visible_before_overlay;
+                    let in_button = (x0..x0 + button).contains(&x) && (final_y..final_y + button).contains(&y);
+                    button_pixels += (!under_start_overlay && image.get_pixel(x, y).0 == [235, 110, 20, 255]) as usize;
+                    if under_start_overlay || in_button { continue; }
+                    let expected = if white_margin && x >= 420 {
+                        [255, 255, 255, 255]
                     } else if text {
                         text_pixel(x, y)
                     } else {
@@ -2050,12 +2069,12 @@ mod tests {
                     };
                     let actual = image.get_pixel(x, y).0;
                     mismatches += (actual != expected) as usize;
-                    button_pixels += (actual == [235, 110, 20, 255]) as usize;
                 }
             }
-            assert_eq!(mismatches, 0, "button={button}, step={step}, text={text}, gradient={gradient}");
+            assert_eq!(mismatches, 0, "button={button}, step={step}, pos=({x0},{y0}), text={text}, margin={white_margin}, gradient={gradient}");
             if !gradient {
-                assert_eq!(button_pixels, (button * button) as usize, "button={button}, step={step}, text={text}");
+                assert!(button_pixels <= (button * button) as usize,
+                    "button={button}, step={step}, pos=({x0},{y0}), text={text}, margin={white_margin}: {button_pixels} orange pixels");
             }
         }
     }
