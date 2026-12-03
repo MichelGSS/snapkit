@@ -4,6 +4,10 @@ All notable changes to SnapKit are listed here. The project follows [Semantic Ve
 
 ## [Unreleased]
 
+### Changed
+
+- **Scrolling capture** is more reliable: the scroll step adapts to each page, slow pages get a few more tries before the capture gives up, and the end of the page is detected more accurately. Pieces line up at 125% and 150% display scale (fractional scroll steps no longer drift or leave seams), and fixed headers, footers and sidebars still appear only once. Floating buttons (chat bubbles, "back to top") still repeat along the capture, as before.
+
 ### Fixed
 
 - **Auto-redact** now covers sensitive data it used to miss: whole multi-word values after labels such as `Senha:`/`Password:` (not just the first word), tokens after `Bearer`, CPF/CNPJ numbers without punctuation, partially masked or split by OCR (check digits validated), labeled phone numbers without separators, e-mail addresses split into several pieces, and free-form values after `CPF`, `CNPJ`, `RG`, `E-mail` and `Tel` labels. Words read with low OCR confidence are no longer dropped before the scan. Labels stay visible and plain text (dates, versions, prices) is left alone.
