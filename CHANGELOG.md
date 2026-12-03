@@ -7,6 +7,10 @@ All notable changes to SnapKit are listed here. The project follows [Semantic Ve
 ### Fixed
 
 - **Auto-redact** now covers sensitive data it used to miss: whole multi-word values after labels such as `Senha:`/`Password:` (not just the first word), tokens after `Bearer`, CPF/CNPJ numbers without punctuation, partially masked or split by OCR (check digits validated), labeled phone numbers without separators, e-mail addresses split into several pieces, and free-form values after `CPF`, `CNPJ`, `RG`, `E-mail` and `Tel` labels. Words read with low OCR confidence are no longer dropped before the scan. Labels stay visible and plain text (dates, versions, prices) is left alone.
+- **Save and export** (PNG, JPEG, WebP, BMP, PDF) write the whole file or nothing: a failure while overwriting no longer destroys the existing file or leaves a truncated one.
+- **Very tall captures saved as PDF** (scrolling captures over 65,500 px) now work and open in Chrome, Edge and other common viewers; the image is split into stacked strips on a single page.
+- JPEG (over 65,500 px) and WebP (over 16,383 px) captures that exceed the format limit now show a clear error suggesting PNG or PDF instead of an encoder error, and nothing is written.
+- Exporting several images to one PDF now says how many files could not be read and were skipped.
 
 ## [0.8.0] - 2026-11-23
 
