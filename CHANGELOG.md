@@ -11,6 +11,7 @@ All notable changes to SnapKit are listed here. The project follows [Semantic Ve
 - **Very tall captures saved as PDF** (scrolling captures over 65,500 px) now work and open in Chrome, Edge and other common viewers; the image is split into stacked strips on a single page.
 - JPEG (over 65,500 px) and WebP (over 16,383 px) captures that exceed the format limit now show a clear error suggesting PNG or PDF instead of an encoder error, and nothing is written.
 - Exporting several images to one PDF now says how many files could not be read and were skipped.
+- Saving settings, the library index and exports on Windows no longer fails when another program (antivirus, indexer, cloud sync, an image viewer) holds the file for a moment; it retries briefly. A failed save no longer leaves a `.tmp` file behind.
 
 ## [0.8.0] - 2026-11-23
 
