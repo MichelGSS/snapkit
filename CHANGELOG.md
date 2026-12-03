@@ -12,6 +12,7 @@ All notable changes to SnapKit are listed here. The project follows [Semantic Ve
 - JPEG (over 65,500 px) and WebP (over 16,383 px) captures that exceed the format limit now show a clear error suggesting PNG or PDF instead of an encoder error, and nothing is written.
 - Exporting several images to one PDF now says how many files could not be read and were skipped.
 - Saving settings, the library index and exports on Windows no longer fails when another program (antivirus, indexer, cloud sync, an image viewer) holds the file for a moment; it retries briefly. A failed save no longer leaves a `.tmp` file behind.
+- **Library captures** are flushed to disk before they replace the final file, so a power loss or crash right after a capture can no longer leave an empty or corrupt image in the library.
 
 ## [0.8.0] - 2026-11-23
 

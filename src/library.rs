@@ -455,6 +455,8 @@ fn is_sidecar_name(file: &str) -> bool {
     let lower = file.to_ascii_lowercase();
     if lower.ends_with(".base.png")
         || lower.ends_with(".tmp.png")
+        || lower.ends_with(".png.tmp")
+        || lower.ends_with(".tmp")
         || lower.ends_with(".snap.json")
         || lower.ends_with(".video.mp4")
         || lower.ends_with(".tmp.mp4")
@@ -644,17 +646,18 @@ impl Writer {
 }
 
 fn save_png_atomic(img: &RgbaImage, path: &Path) -> Result<(), String> {
+    if img.width() == 0 || img.height() == 0 {
+        return Err("empty image".to_owned());
+    }
+    let mut bytes = Vec::new();
+    img.write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Png)
+        .map_err(|e| e.to_string())?;
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
-    let mut tmp_name = path.file_stem().unwrap_or_default().to_os_string();
-    tmp_name.push(".tmp.png");
-    let tmp = path.with_file_name(tmp_name);
-    if let Err(e) = img.save(&tmp) {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(e.to_string());
-    }
-    if let Err(e) = std::fs::rename(&tmp, path) {
+    if let Err(e) = crate::config::write_atomic(path, &bytes) {
+        let mut tmp = path.as_os_str().to_owned();
+        tmp.push(".tmp");
         let _ = std::fs::remove_file(&tmp);
         return Err(e.to_string());
     }
@@ -662,6 +665,7 @@ fn save_png_atomic(img: &RgbaImage, path: &Path) -> Result<(), String> {
 }
 
 fn write_job(job: &Job) -> Result<(), String> {
+    // Persist and sync the main capture before writing its thumbnail or layer sidecars.
     save_png_atomic(&job.image, &job.path)?;
     save_png_atomic(&job.thumb, &job.thumb_path)?;
     if let Some(l) = &job.layers {
@@ -1030,6 +1034,86 @@ mod tests {
         assert_eq!(reopened.search("#bug").len(), 1);
         assert_eq!(reopened.search("sprint-4").len(), 1);
         assert_eq!(reopened.search_filtered("#ui", MediaFilter::Favorites).len(), 1);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn save_png_atomic_preserves_existing_file_and_leaves_no_tmp_on_error() {
+        let dir = temp_dir("png-atomic-error");
+        let dest = dir.join("2026-11-10_02-45-12.png");
+        let sentinel = b"existing-capture-bytes";
+        std::fs::write(&dest, sentinel).unwrap();
+
+        let empty = RgbaImage::new(0, 0);
+        assert!(save_png_atomic(&empty, &dest).is_err());
+        assert_eq!(std::fs::read(&dest).unwrap(), sentinel);
+
+        // Failing atomic write onto an existing directory must also clean up its temp file.
+        let as_dir = dir.join("subdir");
+        std::fs::create_dir_all(&as_dir).unwrap();
+        let valid = RgbaImage::from_pixel(16, 12, image::Rgba([20, 120, 220, 255]));
+        assert!(save_png_atomic(&valid, &as_dir).is_err());
+
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let name = entry.unwrap().file_name().to_string_lossy().into_owned();
+            assert!(
+                !name.ends_with(".tmp") && !name.ends_with(".tmp.png"),
+                "leftover temp file: {name}"
+            );
+        }
+
+        save_png_atomic(&valid, &dest).unwrap();
+        let decoded = image::open(&dest).unwrap().to_rgba8();
+        assert_eq!(decoded, valid);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sidecar_filter_recognizes_both_old_and_new_temp_names() {
+        assert!(is_sidecar_name("2026-11-10_02-45-12.tmp.png"));
+        assert!(is_sidecar_name("2026-11-10_02-45-12.png.tmp"));
+        assert!(!is_plain_file_name("2026-11-10_02-45-12.tmp.png"));
+        assert!(!is_plain_file_name("2026-11-10_02-45-12.png.tmp"));
+
+        let dir = temp_dir("sidecar-both-tmps");
+        RgbaImage::new(24, 18).save(dir.join("2026-11-10_02-45-12.png")).unwrap();
+        std::fs::write(dir.join("2026-11-10_02-45-12.tmp.png"), b"half-old").unwrap();
+        std::fs::write(dir.join("2026-11-10_02-45-12.png.tmp"), b"half-new").unwrap();
+
+        let lib = Library::open(dir.clone());
+        let files: Vec<&str> = lib.search("").iter().map(|e| e.file.as_str()).collect();
+        assert_eq!(files, ["2026-11-10_02-45-12.png"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn write_job_requires_durable_main_capture_before_thumb_and_writer_runs_async() {
+        let dir = temp_dir("job-order-async");
+        let lib = Library::open(dir.clone());
+        let blocked_main = lib.path("blocked_dir.png");
+        std::fs::create_dir_all(&blocked_main).unwrap();
+        let thumb_path = lib.thumb_path("blocked_dir.png");
+        let valid = RgbaImage::from_pixel(32, 24, image::Rgba([40, 160, 80, 255]));
+
+        let err = write_job(&Job {
+            path: blocked_main,
+            thumb_path: thumb_path.clone(),
+            image: valid.clone(),
+            thumb: make_thumb(&valid),
+            layers: None,
+        });
+        assert!(err.is_err());
+        assert!(!thumb_path.exists(), "thumb must not be created if main capture fails");
+
+        let writer = Writer::spawn();
+        let file = "2026-11-10_02-45-12.png";
+        let thumb = make_thumb(&valid);
+        writer.save(&lib, file, valid.clone(), thumb);
+        writer.wait_idle(std::time::Duration::from_secs(5));
+        assert!(writer.take_error().is_none());
+        assert_eq!(image::open(lib.path(file)).unwrap().to_rgba8(), valid);
+        assert_eq!(image::open(lib.thumb_path(file)).unwrap().to_rgba8().dimensions(), (32, 24));
 
         let _ = std::fs::remove_dir_all(&dir);
     }
