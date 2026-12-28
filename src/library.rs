@@ -205,7 +205,34 @@ impl Library {
         serde_json::to_string(&LayersFileRef { version: LAYERS_VERSION, ops }).map_err(|e| e.to_string())
     }
 
+    /// Whether the layers kept under the name of `file` are its own. They are found by name without
+    /// the extension, and only PNG captures have them. The exception is a GIF that an earlier version
+    /// replaced with an annotated PNG: its layers still open, unless a PNG capture has the same name.
+    fn owns_layers(&self, file: &str) -> bool {
+        is_png(Path::new(file))
+            || (!self.path(file).with_extension("png").exists()
+                && image::ImageReader::open(self.path(file))
+                    .and_then(|r| r.with_guessed_format())
+                    .is_ok_and(|r| r.format() == Some(image::ImageFormat::Png)))
+    }
+
+    /// Chooses the file that receives an edited image of `width` by `height` pixels opened from
+    /// `file`, and updates the index. A PNG capture is saved over itself. Anything else (a GIF opens
+    /// as its first frame) is left alone, and the edit becomes a new PNG capture with the same title.
+    /// Returns the file and whether it's new.
+    pub fn edit_target(&mut self, now: LocalTime, file: &str, width: u32, height: u32) -> (String, bool) {
+        if is_png(Path::new(file)) {
+            self.set_size(file, width, height);
+            return (file.to_owned(), false);
+        }
+        let title = self.get(file).map(|e| e.title.clone()).unwrap_or_default();
+        (self.add(now, title, width, height), true)
+    }
+
     pub fn load_layers(&self, file: &str) -> Option<(RgbaImage, Vec<crate::render::Op>)> {
+        if !self.owns_layers(file) {
+            return None;
+        }
         let bytes = std::fs::read(self.layers_path(file)).ok()?;
         let parsed: LayersFile = serde_json::from_slice(&bytes).ok()?;
         if parsed.version != LAYERS_VERSION {
@@ -216,6 +243,10 @@ impl Library {
     }
 
     pub fn remove_layers(&self, file: &str) {
+        // Deleting a GIF or a video must not take the layers of a PNG capture with the same name.
+        if !is_png(Path::new(file)) && self.path(file).with_extension("png").exists() {
+            return;
+        }
         let _ = std::fs::remove_file(self.layers_path(file));
         let _ = std::fs::remove_file(self.base_path(file));
     }
@@ -291,18 +322,27 @@ impl Library {
         self.entries.len()
     }
 
+    /// Whether another file of the library uses this name, with any extension: the thumbnail and the
+    /// layers are found by the name alone.
+    fn name_in_use(&self, stem: &str) -> bool {
+        self.entries.iter().any(|e| Path::new(&e.file).file_stem().is_some_and(|s| s.eq_ignore_ascii_case(stem)))
+            || ["png", "mp4", "gif"].iter().any(|ext| self.path(&format!("{stem}.{ext}")).exists())
+            || self.path(&format!("{stem}.snap.json")).exists()
+            || self.path(&format!("{stem}.base.png")).exists()
+    }
+
     /// Reserves a unique `<YYYY-MM-DD_HH-MM-SS>.<ext>` name without modifying the index.
     pub fn reserve_name(&self, now: LocalTime, ext: &str) -> String {
         let ext = ext.trim_start_matches('.');
         let (y, mo, d, h, mi, s) = now;
         let base = format!("{y:04}-{mo:02}-{d:02}_{h:02}-{mi:02}-{s:02}");
-        let mut file = format!("{base}.{ext}");
+        let mut stem = base.clone();
         let mut n = 2;
-        while self.entries.iter().any(|e| e.file == file) || self.path(&file).exists() {
-            file = format!("{base}_{n}.{ext}");
+        while self.name_in_use(&stem) {
+            stem = format!("{base}_{n}");
             n += 1;
         }
-        file
+        format!("{stem}.{ext}")
     }
 
     /// Registers a new capture and returns the file name reserved for it. The PNG itself is written
@@ -513,9 +553,7 @@ pub fn combine_images(paths: &[PathBuf], vertical: bool, gap: u32) -> Result<Rgb
     }
     let mut images = Vec::with_capacity(paths.len());
     for p in paths {
-        let img = image::open(p)
-            .map_err(|e| format!("{}: {e}", p.display()))?
-            .to_rgba8();
+        let img = read_image(p).map_err(|e| format!("{}: {e}", p.display()))?;
         if img.width() == 0 || img.height() == 0 {
             return Err(format!("{}: empty image", p.display()));
         }
@@ -621,10 +659,6 @@ impl Writer {
         self.error.lock().unwrap().take()
     }
 
-    pub fn save(&self, library: &Library, file: &str, image: RgbaImage, _thumb: RgbaImage) {
-        self.save_with_layers(library.path(file), library.thumb_path(file), image, None);
-    }
-
     pub fn save_with_layers(&self, path: PathBuf, thumb_path: PathBuf, image: RgbaImage, layers: Option<LayersJob>) {
         let thumb = make_thumb(&image);
         self.pending.fetch_add(1, Ordering::SeqCst);
@@ -645,7 +679,21 @@ impl Writer {
     }
 }
 
+pub fn is_png(path: &Path) -> bool {
+    path.extension().is_some_and(|e| e.eq_ignore_ascii_case("png"))
+}
+
+/// Reads an image by its content, whatever its extension says.
+pub fn read_image(path: &Path) -> Result<RgbaImage, String> {
+    let reader = image::ImageReader::open(path).and_then(|r| r.with_guessed_format()).map_err(|e| e.to_string())?;
+    Ok(reader.decode().map_err(|e| e.to_string())?.to_rgba8())
+}
+
 fn save_png_atomic(img: &RgbaImage, path: &Path) -> Result<(), String> {
+    // Writing PNG data over a GIF or a video would destroy it.
+    if !is_png(path) {
+        return Err(t!("só arquivos .png podem receber uma imagem", "only .png files can receive an image").to_owned());
+    }
     if img.width() == 0 || img.height() == 0 {
         return Err("empty image".to_owned());
     }
@@ -667,7 +715,9 @@ fn save_png_atomic(img: &RgbaImage, path: &Path) -> Result<(), String> {
 fn write_job(job: &Job) -> Result<(), String> {
     // Persist and sync the main capture before writing its thumbnail or layer sidecars.
     save_png_atomic(&job.image, &job.path)?;
-    save_png_atomic(&job.thumb, &job.thumb_path)?;
+    // The thumbnail is only a cache, rebuilt when it's missing: a failure there is reported at the
+    // end, after the editable layers are safe.
+    let thumb = save_png_atomic(&job.thumb, &job.thumb_path).map_err(|e| tf!("miniatura: {e}", "thumbnail: {e}"));
     if let Some(l) = &job.layers {
         if let Some(base) = &l.base_image {
             save_png_atomic(base, &l.base_path)?;
@@ -677,7 +727,7 @@ fn write_job(job: &Job) -> Result<(), String> {
         }
         crate::config::write_atomic(&l.layers_path, l.ops_json.as_bytes()).map_err(|e| e.to_string())?;
     }
-    Ok(())
+    thumb
 }
 
 #[cfg(test)]
@@ -831,6 +881,72 @@ mod tests {
         .unwrap();
         assert_eq!(image::open(lib.path("a.png")).unwrap().width(), 300);
         assert_eq!(image::open(lib.thumb_path("a.png")).unwrap().width(), 240);
+    }
+
+    #[test]
+    fn images_are_never_written_over_a_gif_or_a_video() {
+        let lib = Library::open(temp_dir("only-png"));
+        let img = RgbaImage::from_pixel(30, 20, image::Rgba([1, 2, 3, 255]));
+        for file in ["a.gif", "b.GIF", "c.mp4", "d"] {
+            touch(&lib, file);
+            let layers = LayersJob {
+                base_path: lib.base_path(file),
+                base_image: Some(img.clone()),
+                layers_path: lib.layers_path(file),
+                ops_json: "[]".into(),
+            };
+            let job = Job {
+                path: lib.path(file),
+                thumb_path: lib.thumb_path(file),
+                thumb: img.clone(),
+                image: img.clone(),
+                layers: Some(layers),
+            };
+            assert!(write_job(&job).is_err(), "{file}");
+            assert_eq!(std::fs::read(lib.path(file)).unwrap(), b"x", "{file} is untouched");
+            assert!(!lib.thumb_path(file).exists() && !lib.layers_path(file).exists(), "{file}");
+        }
+        let job = Job { path: lib.path("e.PNG"), thumb_path: lib.thumb_path("e.PNG"), thumb: img.clone(), image: img, layers: None };
+        assert!(write_job(&job).is_ok(), "the case of the extension doesn't matter");
+    }
+
+    #[test]
+    fn reserved_names_do_not_share_layers_or_thumbnails_with_another_file() {
+        let mut lib = Library::open(temp_dir("stems"));
+        let gif = lib.add_media(T1, "gif", "Clip".into(), 10, 10, 1.0);
+        assert_eq!(gif, "2026-11-10_02-45-12.gif");
+        assert_eq!(lib.reserve_name(T1, "png"), "2026-11-10_02-45-12_2.png", "in the index");
+        touch(&lib, "2026-11-10_02-45-12_2.mp4");
+        assert_eq!(lib.reserve_name(T1, "png"), "2026-11-10_02-45-12_3.png", "only in the folder");
+        touch(&lib, "2026-11-10_02-45-12_3.snap.json");
+        assert_eq!(lib.reserve_name(T1, "png"), "2026-11-10_02-45-12_4.png", "layers left behind");
+    }
+
+    #[test]
+    fn a_failed_thumbnail_is_reported_but_the_layers_are_saved() {
+        let dir = temp_dir("thumb-fails");
+        let lib = Library::open(dir.clone());
+        let img = RgbaImage::from_pixel(30, 20, image::Rgba([1, 2, 3, 255]));
+        // A folder in the place of the thumbnail file makes writing it fail.
+        let thumb_path = lib.thumb_path("a.png");
+        std::fs::create_dir_all(&thumb_path).unwrap();
+        let err = write_job(&Job {
+            path: lib.path("a.png"),
+            thumb_path,
+            thumb: make_thumb(&img),
+            image: img.clone(),
+            layers: Some(LayersJob {
+                base_path: lib.base_path("a.png"),
+                base_image: Some(img.clone()),
+                layers_path: lib.layers_path("a.png"),
+                ops_json: "[]".into(),
+            }),
+        })
+        .unwrap_err();
+        assert!(err.starts_with("miniatura: ") || err.starts_with("thumbnail: "), "{err}");
+        assert_eq!(image::open(lib.base_path("a.png")).unwrap().to_rgba8(), img);
+        assert_eq!(std::fs::read_to_string(lib.layers_path("a.png")).unwrap(), "[]");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1108,8 +1224,7 @@ mod tests {
 
         let writer = Writer::spawn();
         let file = "2026-11-10_02-45-12.png";
-        let thumb = make_thumb(&valid);
-        writer.save(&lib, file, valid.clone(), thumb);
+        writer.save_with_layers(lib.path(file), lib.thumb_path(file), valid.clone(), None);
         writer.wait_idle(std::time::Duration::from_secs(5));
         assert!(writer.take_error().is_none());
         assert_eq!(image::open(lib.path(file)).unwrap().to_rgba8(), valid);

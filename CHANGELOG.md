@@ -4,6 +4,19 @@ All notable changes to SnapKit are listed here. The project follows [Semantic Ve
 
 ## [Unreleased]
 
+### Changed
+
+- **Auto-redact** covers what it finds with solid black bars instead of Blur or Pixelate, whatever the active tool. A bar keeps nothing of what is underneath, at any text size. The bars are filled rectangles: they can still be moved, resized, recolored or deleted, and one undo removes them all.
+- **Blur** and **Pixelate** get stronger as the area gets larger. The strength used to be fixed, so text of about 40 px or more could still be read. Small areas look much as before. Blurring a large area is also faster while you drag it.
+
+### Fixed
+
+- **Blur** and **Pixelate** no longer leave a readable letter or stroke at the edge of the area.
+- Annotating a **GIF** from the library no longer replaces the animation with a still image. The GIF opens as its first frame, as before, and the annotations are saved as a new PNG capture.
+- Two library files created in the same second no longer share a thumbnail and annotation layers when their formats differ (a PNG and a GIF, for example).
+- A thumbnail that can't be written no longer prevents the editable annotations of a capture from being saved. The error is still reported.
+- The suggested file name for an exported video is now in English when the interface is in English (`-edited.mp4`).
+
 ## [0.8.1] - 2026-12-03
 
 ### Changed
@@ -24,7 +37,7 @@ All notable changes to SnapKit are listed here. The project follows [Semantic Ve
 
 ### Added
 
-- **macOS Universal release (`SnapKit-0.8.0-macos.dmg` and `.zip`)**: native Apple Silicon (`arm64`) and Intel (`x86_64`) app bundle with bundled universal FFmpeg, Apple Vision built-in OCR (printed text, handwriting, and Auto-redact), AppKit floating pins (`Cmd+C`, Retina scaling, natural scrolling), menu bar tray, and automated bundle verification (`scripts/verify-macos-package.sh`).
+- **macOS universal release (`SnapKit-0.8.0-macos.dmg` and `.zip`)**: native Apple Silicon (`arm64`) and Intel (`x86_64`) app bundle with bundled universal FFmpeg, Apple Vision built-in OCR (printed text, handwriting, and Auto-redact), AppKit floating pins (`Cmd+C`, Retina scaling, natural scrolling), menu bar tray, and automated bundle verification (`scripts/verify-macos-package.sh`).
 - **Linux x86_64 release (`SnapKit-0.8.0-linux-amd64.deb` and `.tar.gz`)**: X11 and Wayland desktop integration (`xcap`, `x11rb` + XFixes cursor, GTK3 floating pins and recording frame, AppIndicator tray, `.desktop` entry and hicolor icons, `flock` single-instance lock, clipboard persistence, and `--self-check`).
 - **Multi-platform CI and release pipeline**: automated builds, tests, and packaging for Windows, macOS, and Linux publishing a unified `SHA256SUMS.txt`.
 
@@ -37,21 +50,21 @@ All notable changes to SnapKit are listed here. The project follows [Semantic Ve
 
 ### Added
 
-- **Pin to Screen**: float any capture as an always-on-top reference window (**📌 Pin** in the editor and library, or **P** in quick annotation) with cursor-anchored mouse-wheel zoom (`25%–400%`), **Ctrl** + wheel opacity (`20%–100%`), a right-click context menu, **Ctrl+C** copy, and multiple simultaneous pins.
-- **Smart Sensitive-Data Auto-Redact**: one-click local OCR detection (**🔒 Auto-redact**) of emails, API keys and tokens, passwords, credit cards (Luhn-checked), CPF/CNPJ numbers, phone numbers and IP addresses, covering matches with editable Blur or Pixelate boxes in a single undo step.
-- **Editor Pro**:
-  - Multi-selection (**Ctrl+Click**, **Shift+Click**, **Ctrl+A** and rubber-band marquee drag) with an alignment and distribution toolbar (Left, Horizontal Center, Right, Top, Vertical Middle, Bottom, Distribute Horizontally and Distribute Vertically) plus group move, recolor, duplicate and delete.
+- **Pin to screen**: float any capture as an always-on-top reference window (**📌 Pin** in the editor and library, or **P** in quick annotation) with cursor-anchored mouse-wheel zoom (`25%` to `400%`), **Ctrl** + wheel opacity (`20%` to `100%`), a right-click context menu, **Ctrl+C** copy, and multiple simultaneous pins.
+- **Smart sensitive-data Auto-redact**: one-click local OCR detection (**🔒 Auto-redact**) of emails, API keys and tokens, passwords, credit cards (Luhn-checked), CPF/CNPJ numbers, phone numbers and IP addresses, covering matches with editable Blur or Pixelate boxes in a single undo step.
+- **Editor**:
+  - Multi-selection (**Ctrl+Click**, **Shift+Click**, **Ctrl+A** and rubber-band marquee drag) with an alignment and distribution toolbar (left, horizontal center, right, top, vertical middle, bottom, distribute horizontally and distribute vertically) plus group move, recolor, duplicate and delete.
   - Paste any clipboard image onto the canvas as a movable, resizable and rotatable layer (**Ctrl+V** or **Image** > **Paste image as layer**).
-  - Adjustable corner radius (`0–64 px`) for rectangles, annotation rotation with **Shift** 45° snap, Z-order layer reordering (**[** / **]**, **Shift+[** / **Shift+]**), canvas eyedropper (**I**), smart alignment guides, and **Beautifier** gradient background mockups.
-- **Multi-Format & Multi-Page PDF Export**: save captures as **PNG**, **JPEG**, **WebP**, **BMP** or **PDF** (**Ctrl+S**), plus batch multi-page PDF export and vertical or horizontal image stitching in the library.
-- **Integrated Video Editor & Recording**: visual filmstrip timeline, 60 FPS raw-RGBA preview with synchronized live audio playback and an audio waveform overlay, area crop, playback speed (`0.5×–2.0×`), resolution scaling, frame-to-editor capture, configurable recording FPS (`15–60`), quality presets and countdown, optional animated mouse-click highlights, and native Per-Monitor V2 DPI accuracy across mixed-scaling monitors.
-- **Library & Global Shortcuts**: unified image, MP4 and GIF library with persistent editable annotation layers when reopening captures, favorites (**★**), custom titles and searchable tags, multi-selection (**Ctrl+Click** / **Shift+Click**), native OLE file drag-and-drop (`CF_HDROP`) into other apps, and optional global shortcuts for every capture mode.
+  - Adjustable corner radius (`0` to `64 px`) for rectangles, annotation rotation with **Shift** 45° snap, Z-order layer reordering (**[** / **]**, **Shift+[** / **Shift+]**), canvas eyedropper (**I**), smart alignment guides, and **Beautifier** gradient background mockups.
+- **Multi-format and multi-page PDF export**: save captures as **PNG**, **JPEG**, **WebP**, **BMP** or **PDF** (**Ctrl+S**), plus batch multi-page PDF export and vertical or horizontal image stitching in the library.
+- **Integrated video editor and recording**: visual filmstrip timeline, 60 FPS raw-RGBA preview with synchronized live audio playback and an audio waveform overlay, area crop, playback speed (`0.5×` to `2.0×`), resolution scaling, frame-to-editor capture, configurable recording FPS (`15` to `60`), quality presets and countdown, optional animated mouse-click highlights, and native Per-Monitor V2 DPI accuracy across mixed-scaling monitors.
+- **Library and global shortcuts**: unified image, MP4 and GIF library with persistent editable annotation layers when reopening captures, favorites (**★**), custom titles and searchable tags, multi-selection (**Ctrl+Click** / **Shift+Click**), native OLE file drag-and-drop (`CF_HDROP`) into other apps, and optional global shortcuts for every capture mode.
 - **Release CI**: automated GitHub Actions release workflow (`.github/workflows/release.yml`) that fetches vendor binaries, runs the locked test suite, builds the portable zip and Inno Setup installer, generates `SHA256SUMS.txt`, and publishes GitHub Releases on version tags.
 
 ### Changed
 
-- **Redesigned Desktop UI**: embedded **Inter** typography (`Regular` & `SemiBold`), custom rasterized vector icons (`src/icons.rs`), a 4-surface color palette across all 9 themes with automatic Windows DWM title bar tinting, a collapsible compact 50 px tool rail, elevated library cards with hover actions, a redesigned home empty state, and sectioned **Preferences** with live `3×3` theme swatches.
-- **New App Icon & Brand Assets**: new sunset-lens squircle application icon across the Windows executable, taskbar, system tray, SVG logo, and dark/light README banners.
+- **Redesigned desktop UI**: embedded **Inter** typography (`Regular` and `SemiBold`), custom rasterized vector icons (`src/icons.rs`), a 4-surface color palette across all 9 themes with automatic Windows DWM title bar tinting, a collapsible compact 50 px tool rail, elevated library cards with hover actions, a redesigned home empty state, and sectioned **Preferences** with live `3×3` theme swatches.
+- **New app icon and brand assets**: new sunset-lens squircle application icon across the Windows executable, taskbar, system tray, SVG logo, and dark/light README banners.
 
 ## [0.6.0] - 2026-11-13
 

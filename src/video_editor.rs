@@ -807,7 +807,7 @@ impl VideoEditor {
                     kit::ghost_button(
                         ui,
                         Some(Icon::CaptureFrame),
-                        t!("Quadro → Editor", "Frame → Editor"),
+                        t!("Quadro → editor", "Frame → editor"),
                         false,
                     )
                 })
@@ -1370,7 +1370,7 @@ impl VideoEditor {
             // Set In `[` and Set Out `]` at playhead buttons
             if ui
                 .add_enabled_ui(!busy && duration > MIN_TRIM_GAP, |ui| {
-                    kit::small_ghost_button(ui, Some(Icon::MarkIn), t!("Marcar início", "Mark In"), false)
+                    kit::small_ghost_button(ui, Some(Icon::MarkIn), t!("Marcar início", "Mark in"), false)
                 })
                 .inner
                 .on_hover_text(t!(
@@ -1385,7 +1385,7 @@ impl VideoEditor {
             }
             if ui
                 .add_enabled_ui(!busy && duration > MIN_TRIM_GAP, |ui| {
-                    kit::small_ghost_button(ui, Some(Icon::MarkOut), t!("Marcar fim", "Mark Out"), false)
+                    kit::small_ghost_button(ui, Some(Icon::MarkOut), t!("Marcar fim", "Mark out"), false)
                 })
                 .inner
                 .on_hover_text(t!(

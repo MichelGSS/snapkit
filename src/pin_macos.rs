@@ -7,8 +7,8 @@
 //!
 //! Controls on a pinned window:
 //! - **Drag** with the left mouse button to move across monitors
-//! - **Mouse wheel** to zoom (`25%`–`400%`), anchored at the cursor
-//! - **Ctrl (or Cmd) + mouse wheel** to change opacity (`20%`–`100%`)
+//! - **Mouse wheel** to zoom (`25%` to `400%`), anchored at the cursor
+//! - **Ctrl (or Cmd) + mouse wheel** to change opacity (`20%` to `100%`)
 //! - **Cmd + C** (or Ctrl + C) to copy the image to the clipboard
 //! - **Right-click** (or Ctrl + click) for the context menu (Copy, Zoom, Opacity, Close)
 //! - **Double-click**, **middle-click**, or **Esc** to close
@@ -44,7 +44,7 @@ const BORDER_PX: i32 = 2;
 const MIN_PIN_SIDE: i32 = 48;
 const ZOOM_MIN: f32 = 0.25;
 const ZOOM_MAX: f32 = 4.0;
-/// Lowest opacity (20%), as a 0–255 alpha.
+/// Lowest opacity (20%), as an alpha from 0 to 255.
 const ALPHA_MIN: u8 = 51;
 /// Trackpads report scrolling in points; this many count as one wheel notch.
 const PRECISE_POINTS_PER_NOTCH: f64 = 30.0;

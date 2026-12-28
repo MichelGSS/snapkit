@@ -894,7 +894,7 @@ mod tests {
         for &icon in Icon::ALL {
             let rgba = rasterize(icon);
             assert_eq!(rgba.len(), 48 * 48 * 4, "{icon:?}");
-            let lit = rgba.chunks_exact(4).filter(|p| p[3] > 128).count();
+            let lit = rgba.as_chunks::<4>().0.iter().filter(|p| p[3] > 128).count();
             assert!(lit >= 20, "{icon:?} has too few opaque pixels ({lit})");
         }
     }

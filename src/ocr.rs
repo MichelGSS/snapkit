@@ -25,7 +25,7 @@ use image::RgbaImage;
 const SPLIT_SEARCH: u32 = 400;
 /// Tiny images read poorly; small areas get a margin up to this size.
 pub(crate) const MIN_SIDE: u32 = 64;
-/// Words with confidence below this (0–100) are usually icons read as letters.
+/// Words with confidence below this (from 0 to 100) are usually icons read as letters.
 const MIN_CONFIDENCE: f32 = 30.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1324,6 +1324,84 @@ three");
         // Both boxes must lie after the label ("Contato:" / "CPF:") and within image bounds.
         for &(x1, y1, x2, y2) in &boxes {
             assert!(x1 > 70.0 && x2 <= 640.0 && y1 >= 0.0 && y2 <= 160.0, "box=({x1},{y1},{x2},{y2})");
+        }
+    }
+
+    /// Uses the real OCR to find phone numbers of several sizes, covers them and reads the result.
+    #[test]
+    fn covered_values_cannot_be_read_and_their_label_can() {
+        if crate::in_ci() {
+            return;
+        }
+        let font = crate::editor::default_font();
+        for dark in [false, true] {
+            let (paper, ink) = if dark { ([24, 26, 31, 255], [230, 230, 230, 255]) } else { ([255; 4], [40, 40, 40, 255]) };
+            let mut labels = RgbaImage::from_pixel(660, 420, image::Rgba(paper));
+            let mut img = labels.clone();
+            // The exact box of each value: where the image with it differs from the one without.
+            let mut values = Vec::new();
+            let mut y = 16.0;
+            for size in [12.0f32, 16.0, 20.0, 28.0, 40.0, 48.0] {
+                let draw = |img: &mut RgbaImage, x: f32, text: &str| {
+                    let op = Op::Text { pos: (x, y), text: text.into(), color: ink, size, boxed: false, angle: 0.0 };
+                    render::apply(img, &op, &font);
+                };
+                draw(&mut labels, 20.0, "Telefone:");
+                draw(&mut img, 20.0, "Telefone:");
+                let before = img.clone();
+                draw(&mut img, 20.0 + size * 4.8, "11987654321");
+                let changed = || img.enumerate_pixels().filter(|&(x, y, p)| p != before.get_pixel(x, y));
+                let (xs, ys) = (|| changed().map(|p| p.0 as f32), || changed().map(|p| p.1 as f32));
+                values.push((
+                    (xs().fold(f32::MAX, f32::min), ys().fold(f32::MAX, f32::min)),
+                    (xs().fold(0.0, f32::max) + 1.0, ys().fold(0.0, f32::max) + 1.0),
+                ));
+                y += size + 40.0;
+            }
+            let read = |what: &str, out: &RgbaImage| {
+                let (text, _) = recognize(out, Mode::Printed).unwrap();
+                println!("dark {dark}, {what}:\n{text}\n");
+                text
+            };
+            let labels_read = |text: &str| assert_eq!(text.matches("Telefone").count(), values.len(), "{text}");
+            assert_eq!(read("uncovered", &img).matches("11987654321").count(), values.len());
+
+            let boxes = find_sensitive_regions(&img).unwrap();
+            let mut ed = crate::editor::Editor::new(&Default::default(), img.clone(), Default::default());
+            ed.apply_redactions(&boxes);
+            // Not a pixel of the values is left outside the bars, nor one of the labels under them.
+            for (x, y, p) in img.enumerate_pixels() {
+                let (out, label) = (ed.image().get_pixel(x, y), labels.get_pixel(x, y));
+                assert!(p == label || out != p, "value visible at ({x}, {y}): {boxes:?}");
+                assert!(label.0 == paper || out == label, "label covered at ({x}, {y}): {boxes:?}");
+            }
+            let mut covered = vec![("bars", ed.image().clone()), ("blur", img.clone()), ("pixelate", img.clone())];
+            for &(a, b) in &values {
+                render::apply(&mut covered[1].1, &Op::Blur { a, b }, &font);
+                render::apply(&mut covered[2].1, &Op::Pixelate { a, b }, &font);
+            }
+            for (what, out) in &covered {
+                let text = read(what, out);
+                // Tesseract may take a lone block of a pixelated area for a digit; two digits of the
+                // value in a row would be a leak.
+                let leaked = match *what {
+                    "pixelate" => "11987654321".as_bytes().windows(2).any(|pair| text.contains(std::str::from_utf8(pair).unwrap())),
+                    _ => text.contains(|c: char| c.is_ascii_digit()),
+                };
+                assert!(!leaked, "digits read, {what}: {text}");
+                if *what != "bars" {
+                    labels_read(&text);
+                }
+            }
+            // A thick black bar confuses Tesseract about the tiny text beside it, though the label is
+            // whole (checked above): the labels are read with the bars painted in the background color.
+            let mut without_bars = ed.image().clone();
+            for &(x1, y1, x2, y2) in &boxes {
+                let (a, b) = ((x1.floor(), y1.floor()), (x2.ceil(), y2.ceil()));
+                let op = Op::Rect { a, b, color: paper, width: 1.0, filled: true, dashed: false, angle: 0.0, radius: 0.0 };
+                render::apply(&mut without_bars, &op, &font);
+            }
+            labels_read(&read("labels", &without_bars));
         }
     }
 }

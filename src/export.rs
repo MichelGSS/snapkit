@@ -307,8 +307,8 @@ fn load_pdf_images(paths: &[PathBuf]) -> (Vec<RgbaImage>, usize) {
     let mut loaded = Vec::with_capacity(paths.len());
     let mut skipped = 0usize;
     for p in paths {
-        match image::open(p) {
-            Ok(img) => loaded.push(img.to_rgba8()),
+        match crate::library::read_image(p) {
+            Ok(img) => loaded.push(img),
             Err(_) => skipped += 1,
         }
     }

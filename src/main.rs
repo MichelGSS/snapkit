@@ -1223,7 +1223,7 @@ impl App {
 
                         kit::section_card(ui, t!("Atalhos", "Shortcuts"), |ui| {
                             ui.label(
-                                egui::RichText::new(t!("Atalho global de captura (Região)", "Global capture shortcut (Region)"))
+                                egui::RichText::new(t!("Atalho global de captura (região)", "Global capture shortcut (region)"))
                                     .size(12.0)
                                     .color(pal.text_secondary),
                             );
@@ -1492,8 +1492,8 @@ impl App {
                 if let Some(ed) = &mut self.editor {
                     let n = ed.apply_redactions(&boxes);
                     self.status = tf!(
-                        "{n} dados sensíveis ocultados (use Desfazer ou ajuste as caixas).",
-                        "{n} sensitive items redacted (use Undo or adjust the boxes)."
+                        "{n} dados sensíveis ocultados (use Desfazer ou ajuste as tarjas).",
+                        "{n} sensitive items redacted (use Undo or adjust the bars)."
                     );
                 }
             }
@@ -1519,30 +1519,7 @@ impl App {
         );
         self.thumbs.insert(file.to_owned(), texture);
 
-        let ops = editor.ops();
-        let layers_path = self.library.layers_path(file);
-        let layers = if !ops.is_empty() || layers_path.exists() {
-            match library::Library::save_layers_json(ops) {
-                Ok(ops_json) => {
-                    let base_path = self.library.base_path(file);
-                    let base_image = if is_new || !base_path.exists() {
-                        Some(editor.base_image().clone())
-                    } else {
-                        None
-                    };
-                    Some(library::LayersJob { base_path, base_image, layers_path, ops_json })
-                }
-                Err(_) => None,
-            }
-        } else {
-            None
-        };
-        if let Some(layers) = layers {
-            self.writer
-                .save_with_layers(self.library.path(file), self.library.thumb_path(file), image, Some(layers));
-        } else {
-            self.writer.save(&self.library, file, image, thumb);
-        }
+        write_editor(&self.library, &self.writer, editor, file, is_new);
     }
 
     /// Saves the editor's current image to the library right away, if it changed since the last
@@ -1553,10 +1530,17 @@ impl App {
         if editor.revision() == self.saved_revision {
             return;
         }
-        let file = file.clone();
         let rev = editor.revision();
-        self.library.set_size(&file, editor.image().width(), editor.image().height());
-        self.save_editor_to_library(ctx, &file, false);
+        if let Some((file, is_new)) = edit_target(&mut self.library, editor, file, platform::local_time()) {
+            self.save_editor_to_library(ctx, &file, is_new);
+            if is_new {
+                self.status = tf!(
+                    "Anotações salvas em uma nova captura: {file}. O GIF não foi alterado.",
+                    "Annotations saved as a new capture: {file}. The GIF was not changed."
+                );
+                self.current_file = Some(file);
+            }
+        }
         self.saved_revision = rev;
     }
 
@@ -1631,12 +1615,7 @@ impl App {
             return;
         }
 
-        let loaded = if let Some((base, ops)) = self.library.load_layers(file) {
-            Ok(editor::Editor::from_parts(ctx, base, ops, self.accent()))
-        } else {
-            image::open(self.library.path(file)).map(|img| editor::Editor::new(ctx, img.to_rgba8(), self.accent()))
-        };
-        match loaded {
+        match load_editor(ctx, &self.library, file, self.accent()) {
             Ok(editor) => {
                 self.saved_revision = editor.revision();
                 self.video_editor = None;
@@ -1807,7 +1786,7 @@ impl App {
             self.library.save_thumb(file, &frame);
             library::make_thumb(&frame)
         } else {
-            let img = image::open(self.library.path(file)).ok()?.to_rgba8();
+            let img = library::read_image(&self.library.path(file)).ok()?;
             library::make_thumb(&img)
         };
         let texture = ctx.load_texture("thumbnail", editor::texture_image(&thumb, ctx.input(|i| i.max_texture_side)), TextureOptions::LINEAR);
@@ -2070,15 +2049,15 @@ impl App {
                         }
                         if selected_img_count >= 2 {
                             if kit::small_ghost_button(ui, Some(Icon::CombineV), t!("Juntar V", "Combine V"), false)
-                                .on_hover_text(t!("Juntar (Vertical)", "Combine (Vertical)"))
+                                .on_hover_text(t!("Juntar (vertical)", "Combine (vertical)"))
                                 .clicked()
                             {
                                 batch_combine = Some(true);
                             }
                             if kit::small_ghost_button(ui, Some(Icon::CombineH), t!("Juntar H", "Combine H"), false)
                                 .on_hover_text(t!(
-                                    "Juntar (Horizontal)",
-                                    "Combine (Horizontal)"
+                                    "Juntar (horizontal)",
+                                    "Combine (horizontal)"
                                 ))
                                 .clicked()
                             {
@@ -2416,7 +2395,7 @@ impl App {
                         ui.close();
                     }
                     if ui
-                        .button(t!("Renomear / etiquetas…", "Rename / tags…"))
+                        .button(t!("Renomear e etiquetas…", "Rename & tags…"))
                         .clicked()
                     {
                         to_edit_meta = Some((
@@ -2483,14 +2462,14 @@ impl App {
                         }
                         if img_count >= 2 {
                             if ui
-                                .button(t!("Juntar (Vertical)", "Combine (Vertical)"))
+                                .button(t!("Juntar (vertical)", "Combine (vertical)"))
                                 .clicked()
                             {
                                 batch_combine = Some(true);
                                 ui.close();
                             }
                             if ui
-                                .button(t!("Juntar (Horizontal)", "Combine (Horizontal)"))
+                                .button(t!("Juntar (horizontal)", "Combine (horizontal)"))
                                 .clicked()
                             {
                                 batch_combine = Some(false);
@@ -2563,9 +2542,7 @@ impl App {
             {
                 Ok(ed.image().clone())
             } else {
-                image::open(self.library.path(&file))
-                    .map(|i| i.to_rgba8())
-                    .map_err(|e| e.to_string())
+                library::read_image(&self.library.path(&file))
             };
             self.status =
                 match img_res.and_then(|img| pin::spawn(img, [acc.r(), acc.g(), acc.b()], None)) {
@@ -3393,7 +3370,7 @@ impl App {
                 let src = ve.path().to_path_buf();
                 let default_name = src
                     .file_stem()
-                    .map(|s| format!("{}-editado.mp4", s.to_string_lossy()))
+                    .map(|s| format!("{}-{}.mp4", s.to_string_lossy(), t!("editado", "edited")))
                     .unwrap_or_else(|| t!("video.mp4", "video.mp4").to_owned());
                 let mut dialog = rfd::FileDialog::new()
                     .add_filter(t!("Vídeo MP4", "MP4 video"), &["mp4"])
@@ -4887,7 +4864,7 @@ impl App {
                                             kit::ghost_button(
                                                 ui,
                                                 Some(Icon::CaptureFrame),
-                                                t!("Quadro → Editor", "Frame → Editor"),
+                                                t!("Quadro → editor", "Frame → editor"),
                                                 false,
                                             )
                                         })
@@ -4915,8 +4892,8 @@ impl App {
                                         })
                                         .inner
                                         .on_hover_text(t!(
-                                            "Detecta e desfoca automaticamente e-mails, senhas, chaves, CPFs, cartões e telefones via OCR local.",
-                                            "Automatically detects and blurs emails, passwords, keys, IDs, cards, and phones via local OCR."
+                                            "Detecta e-mails, senhas, chaves, CPFs, cartões e telefones com OCR local e os cobre com tarjas pretas.",
+                                            "Detects emails, passwords, keys, IDs, cards, and phones with local OCR and covers them with black bars."
                                         ))
                                         .clicked()
                                         && let Some(e) = &mut self.editor
@@ -5313,7 +5290,7 @@ impl App {
                 (
                     CaptureKind::Video,
                     Icon::Video,
-                    t!("Vídeo MP4", "MP4 Video"),
+                    t!("Vídeo MP4", "MP4 video"),
                     t!(
                         "Grave com som, corte na linha do tempo e recorte",
                         "Record with sound, trim on the timeline, and crop"
@@ -5715,6 +5692,46 @@ fn guarded<T>(job: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
         .unwrap_or_else(|_| Err(tf!("erro interno (detalhes em {ERROR_LOG})", "internal error (details in {ERROR_LOG})")))
 }
 
+/// Opens an image from the library, with its editable annotations if it has them. A GIF opens as its
+/// first frame.
+fn load_editor(ctx: &egui::Context, library: &library::Library, file: &str, accent: Color32) -> Result<editor::Editor, String> {
+    if let Some((base, ops)) = library.load_layers(file) {
+        return Ok(editor::Editor::from_parts(ctx, base, ops, accent));
+    }
+    Ok(editor::Editor::new(ctx, library::read_image(&library.path(file))?, accent))
+}
+
+/// Chooses where the changes in an editor opened from `file` are saved, and whether that's a new
+/// capture (see [`library::Library::edit_target`]). `None` when an edit to a GIF was undone before
+/// being saved: there's nothing to keep.
+fn edit_target(
+    library: &mut library::Library,
+    editor: &editor::Editor,
+    file: &str,
+    now: library::LocalTime,
+) -> Option<(String, bool)> {
+    if !library::is_png(std::path::Path::new(file)) && editor.is_blank() {
+        return None;
+    }
+    Some(library.edit_target(now, file, editor.image().width(), editor.image().height()))
+}
+
+/// Hands the flattened image and the editable layers (when there are or were annotations) of an
+/// editor to the library writer.
+fn write_editor(library: &library::Library, writer: &library::Writer, editor: &editor::Editor, file: &str, is_new: bool) {
+    let layers_path = library.layers_path(file);
+    let layers = if !editor.ops().is_empty() || layers_path.exists() {
+        library::Library::save_layers_json(editor.ops()).ok().map(|ops_json| {
+            let base_path = library.base_path(file);
+            let base_image = (is_new || !base_path.exists()).then(|| editor.base_image().clone());
+            library::LayersJob { base_path, base_image, layers_path, ops_json }
+        })
+    } else {
+        None
+    };
+    writer.save_with_layers(library.path(file), library.thumb_path(file), editor.image().clone(), layers);
+}
+
 const ALL_SHORTCUT_MODES: [config::CaptureShortcutMode; 6] = [
     config::CaptureShortcutMode::FullScreen,
     config::CaptureShortcutMode::AllScreens,
@@ -5737,7 +5754,7 @@ fn capture_kind_for_mode(mode: config::CaptureShortcutMode) -> CaptureKind {
 
 fn mode_hotkey_label(mode: config::CaptureShortcutMode) -> &'static str {
     match mode {
-        config::CaptureShortcutMode::FullScreen => t!("Tela inteira", "Full screen"),
+        config::CaptureShortcutMode::FullScreen => t!("Tela cheia", "Full screen"),
         config::CaptureShortcutMode::AllScreens => t!("Todas as telas", "All screens"),
         config::CaptureShortcutMode::Scrolling => t!("Rolagem", "Scrolling"),
         config::CaptureShortcutMode::Panoramic => t!("Panorâmica", "Panoramic"),
@@ -6042,6 +6059,92 @@ fn fatal_box(detail: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A library with an animated GIF of two frames (red, then blue) named `file`.
+    fn library_with_gif(name: &str, file: &str) -> library::Library {
+        let dir = std::env::temp_dir().join(format!("snapkit-test-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut library = library::Library::open(dir);
+        let frames = [[255, 0, 0, 255], [0, 0, 255, 255]]
+            .map(|c| image::Frame::new(RgbaImage::from_pixel(80, 60, image::Rgba(c))));
+        let out = std::fs::File::create(library.path(file)).unwrap();
+        image::codecs::gif::GifEncoder::new(out).encode_frames(frames).unwrap();
+        library.save_thumb(file, &RgbaImage::from_pixel(80, 60, image::Rgba([255, 0, 0, 255])));
+        library.register_existing_file(file.into(), (2026, 11, 10, 2, 45, 12), "Clip".into(), 80, 60, 1.5);
+        library
+    }
+
+    const LATER: library::LocalTime = (2026, 11, 10, 2, 50, 0);
+
+    /// What the autosave does, without the window. Returns the file that was written.
+    fn save_edit(library: &mut library::Library, editor: &editor::Editor, file: &str) -> Option<String> {
+        let writer = library::Writer::spawn();
+        let (file, is_new) = edit_target(library, editor, file, LATER)?;
+        write_editor(library, &writer, editor, &file, is_new);
+        writer.wait_idle(Duration::from_secs(10));
+        assert_eq!(writer.take_error(), None);
+        Some(file)
+    }
+
+    #[test]
+    fn annotating_a_gif_saves_a_new_png_and_leaves_the_gif_alone() {
+        let ctx = egui::Context::default();
+        for gif in ["2026-11-10_02-45-12.gif", "2026-11-10_02-45-12.GIF"] {
+            let mut library = library_with_gif("edit-gif", gif);
+            let state = |library: &library::Library| {
+                let entry = serde_json::to_string(library.get(gif).unwrap()).unwrap();
+                (std::fs::read(library.path(gif)).unwrap(), std::fs::read(library.thumb_path(gif)).unwrap(), entry)
+            };
+            let before = state(&library);
+
+            let mut editor = load_editor(&ctx, &library, gif, Color32::WHITE).unwrap();
+            assert_eq!(editor.image().get_pixel(5, 5).0, [255, 0, 0, 255], "the first frame");
+            assert_eq!(edit_target(&mut library, &editor, gif, LATER), None, "opening it creates nothing");
+            assert_eq!(library.len(), 1);
+
+            editor.apply_redactions(&[(0.0, 0.0, 20.0, 20.0)]);
+            let png = save_edit(&mut library, &editor, gif).unwrap();
+            assert_eq!(png, "2026-11-10_02-50-00.png");
+            assert_eq!(state(&library), before, "file, thumbnail and entry");
+            assert!(!library.layers_path(gif).exists() && !library.base_path(gif).exists());
+
+            // The new capture has its own layers, and later edits go to it.
+            let mut reopened = load_editor(&ctx, &library, &png, Color32::WHITE).unwrap();
+            assert_eq!((reopened.ops().len(), reopened.image()), (1, editor.image()));
+            assert_eq!(reopened.base_image().get_pixel(5, 5).0, [255, 0, 0, 255]);
+            assert_eq!(library.get(&png).unwrap().title, "Clip");
+            reopened.apply_redactions(&[(30.0, 30.0, 50.0, 50.0)]);
+            assert_eq!(save_edit(&mut library, &reopened, &png).as_deref(), Some(png.as_str()));
+            assert_eq!(library.len(), 2);
+            assert_eq!(state(&library), before);
+            let _ = std::fs::remove_dir_all(library.dir());
+        }
+    }
+
+    #[test]
+    fn layers_left_by_an_earlier_version_do_not_replace_a_gif() {
+        let ctx = egui::Context::default();
+        let gif = "2026-11-10_02-45-12.gif";
+        let mut library = library_with_gif("old-gif-layers", gif);
+        let green = RgbaImage::from_pixel(80, 60, image::Rgba([0, 255, 0, 255]));
+        green.save(library.base_path(gif)).unwrap();
+        std::fs::write(library.layers_path(gif), library::Library::save_layers_json(&[]).unwrap()).unwrap();
+
+        // An intact GIF ignores them.
+        let editor = load_editor(&ctx, &library, gif, Color32::WHITE).unwrap();
+        assert_eq!(editor.image().get_pixel(5, 5).0, [255, 0, 0, 255]);
+
+        // A GIF that the earlier version already replaced with a PNG still opens with its layers.
+        green.save_with_format(library.path(gif), image::ImageFormat::Png).unwrap();
+        let bytes = std::fs::read(library.path(gif)).unwrap();
+        let mut editor = load_editor(&ctx, &library, gif, Color32::WHITE).unwrap();
+        assert_eq!(editor.image().get_pixel(5, 5).0, [0, 255, 0, 255]);
+        editor.apply_redactions(&[(0.0, 0.0, 20.0, 20.0)]);
+        assert_eq!(save_edit(&mut library, &editor, gif).as_deref(), Some("2026-11-10_02-50-00.png"));
+        assert_eq!(std::fs::read(library.path(gif)).unwrap(), bytes);
+        let _ = std::fs::remove_dir_all(library.dir());
+    }
 
     #[test]
     fn apply_handle_locks_at_minimum_without_moving_fixed_edge() {

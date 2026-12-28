@@ -43,11 +43,11 @@ fn decode_base64(s: &str) -> Result<Vec<u8>, String> {
         }
     };
     let clean: Vec<u8> = s.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
-    if clean.len() % 4 != 0 {
+    if !clean.len().is_multiple_of(4) {
         return Err("invalid base64 length".to_owned());
     }
     let mut out = Vec::with_capacity(clean.len() / 4 * 3);
-    for chunk in clean.chunks_exact(4) {
+    for chunk in clean.as_chunks::<4>().0 {
         let a = val(chunk[0]).ok_or("invalid base64 char")?;
         let b = val(chunk[1]).ok_or("invalid base64 char")?;
         let c = if chunk[2] == b'=' { 0 } else { val(chunk[2]).ok_or("invalid base64 char")? };
@@ -327,7 +327,7 @@ pub enum Op {
     /// Blurs the area: hides details without the blocks of pixelation.
     Blur { a: Point, b: Point },
     /// Magnifier: copies the region `src` of the image and shows the copy enlarged in the box
-    /// `a`–`b`, somewhere else. The original stays visible, marked with an outline.
+    /// from `a` to `b`, somewhere else. The original stays visible, marked with an outline.
     Magnify { src: (Point, Point), a: Point, b: Point },
     /// Replaces the image with the crop; the following operations use the new coordinate system.
     Crop { a: Point, b: Point },
@@ -1202,11 +1202,30 @@ fn cut_out(img: &mut RgbaImage, from: Point, to: Point, rows: bool) {
     *img = out;
 }
 
-/// Blur strength: enough to make screen text unreadable.
+/// Weakest blur, in pixels: enough to make small screen text unreadable.
 const BLUR_SIGMA: f32 = 7.0;
 
-/// Pixelation block size, in pixels.
-const PIXEL_BLOCK: u32 = 12;
+/// Blur strength relative to the shorter side of the area. Text as tall as the area is still
+/// guessable at 0.25 and turns into an even smudge from 0.3 on.
+const BLUR_RATIO: f32 = 0.35;
+
+/// Smallest pixelation block, in pixels.
+const PIXEL_BLOCK: f32 = 12.0;
+
+/// Pixelation block size relative to the shorter side of the area. With three rows of blocks or
+/// more, the outline of a digit still shows.
+const PIXEL_RATIO: f32 = 0.5;
+
+/// Up to this height, in pixels, an area may hold a single line of text as tall as itself, and the
+/// strength follows the ratio. Larger areas are usually several lines or a picture, so the strength
+/// grows more slowly.
+const COVER_KNEE: f32 = 120.0;
+
+/// How much the strength grows per pixel after [`COVER_KNEE`].
+const COVER_GROWTH: f32 = 1.0 / 16.0;
+
+/// Margin around the blur grid, in cells: more than the reach of the blur (21).
+const BLUR_PAD: u32 = 24;
 
 fn rotation_transform(angle: f32, center: Point) -> Transform {
     if angle.abs() > 1e-4 {
@@ -1302,9 +1321,7 @@ pub fn apply(img: &mut RgbaImage, op: &Op, font: &FontArc) {
         }
         Op::Blur { a, b } => {
             if let Some((x, y, w, h)) = pixel_rect(img, *a, *b) {
-                let region = image::imageops::crop_imm(img, x, y, w, h).to_image();
-                let blurred = image::imageops::fast_blur(&region, BLUR_SIGMA);
-                image::imageops::replace(img, &blurred, x as i64, y as i64);
+                blur(img, x, y, w, h);
             }
         }
         Op::Magnify { src, a, b } => magnify(img, *src, *a, *b),
@@ -1832,30 +1849,106 @@ fn pixel_rect(img: &RgbaImage, a: Point, b: Point) -> Option<(u32, u32, u32, u32
     (right > left && bottom > top).then(|| (left, top, right - left, bottom - top))
 }
 
-fn pixelate(img: &mut RgbaImage, x: u32, y: u32, w: u32, h: u32) {
-    for by in (y..y + h).step_by(PIXEL_BLOCK as usize) {
-        for bx in (x..x + w).step_by(PIXEL_BLOCK as usize) {
-            let (ex, ey) = ((bx + PIXEL_BLOCK).min(x + w), (by + PIXEL_BLOCK).min(y + h));
-            let mut sum = [0u32; 4];
-            for py in by..ey {
-                for px in bx..ex {
-                    let p = img.get_pixel(px, py).0;
-                    for (s, ch) in sum.iter_mut().zip(p) {
-                        *s += ch as u32;
+/// Strength of the blur or size of the pixelation block for an area of `w` by `h` pixels: a fixed
+/// value would leave large text readable.
+fn cover_strength(w: u32, h: u32, ratio: f32, min: f32) -> f32 {
+    let side = w.min(h) as f32;
+    (side.min(COVER_KNEE) * ratio + (side - COVER_KNEE).max(0.0) * COVER_GROWTH).max(min)
+}
+
+/// Splits `len` pixels into `parts` pieces whose sizes differ by one pixel at most. Returns where
+/// each piece starts, plus the end.
+fn split_evenly(len: u32, parts: u32) -> Vec<usize> {
+    (0..=parts as u64).map(|i| (i * len as u64 / parts as u64) as usize).collect()
+}
+
+/// Average color of each cell of a `cols` by `rows` grid laid over the area.
+fn cell_means(img: &RgbaImage, (x, y, w, h): (u32, u32, u32, u32), cols: u32, rows: u32) -> RgbaImage {
+    let (xs, ys) = (split_evenly(w, cols), split_evenly(h, rows));
+    let stride = img.width() as usize * 4;
+    let mut out = RgbaImage::new(cols, rows);
+    let mut sums = vec![[0u64; 4]; cols as usize];
+    for (means, ye) in out.as_mut().chunks_exact_mut(cols as usize * 4).zip(ys.windows(2)) {
+        sums.fill([0; 4]);
+        for py in ye[0]..ye[1] {
+            let start = (y as usize + py) * stride + x as usize * 4;
+            let row = &img.as_raw()[start..start + w as usize * 4];
+            for (sum, xe) in sums.iter_mut().zip(xs.windows(2)) {
+                for p in row[xe[0] * 4..xe[1] * 4].as_chunks::<4>().0 {
+                    for (s, &ch) in sum.iter_mut().zip(p) {
+                        *s += ch as u64;
                     }
                 }
             }
-            let n = (ex - bx) * (ey - by);
-            let avg = image::Rgba([
-                (sum[0] / n) as u8,
-                (sum[1] / n) as u8,
-                (sum[2] / n) as u8,
-                (sum[3] / n) as u8,
-            ]);
-            for py in by..ey {
-                for px in bx..ex {
-                    img.put_pixel(px, py, avg);
+        }
+        for ((mean, sum), xe) in means.as_chunks_mut::<4>().0.iter_mut().zip(&sums).zip(xs.windows(2)) {
+            let n = ((xe[1] - xe[0]) * (ye[1] - ye[0])) as u64;
+            for (m, s) in mean.iter_mut().zip(sum) {
+                *m = (s / n) as u8;
+            }
+        }
+    }
+    out
+}
+
+/// Replaces the area with blocks of a single color. The pixels left over by the division are spread
+/// among the blocks: a narrow block at the edge would keep the stroke of a letter.
+fn pixelate(img: &mut RgbaImage, x: u32, y: u32, w: u32, h: u32) {
+    let block = cover_strength(w, h, PIXEL_RATIO, PIXEL_BLOCK);
+    let (cols, rows) = (((w as f32 / block) as u32).max(1), ((h as f32 / block) as u32).max(1));
+    let means = cell_means(img, (x, y, w, h), cols, rows);
+    let (xs, ys) = (split_evenly(w, cols), split_evenly(h, rows));
+    for (row, ye) in ys.windows(2).enumerate() {
+        for py in ye[0]..ye[1] {
+            for (col, xe) in xs.windows(2).enumerate() {
+                let mean = *means.get_pixel(col as u32, row as u32);
+                for px in xe[0]..xe[1] {
+                    img.put_pixel(x + px as u32, y + py as u32, mean);
                 }
+            }
+        }
+    }
+}
+
+/// Blurs the area, more strongly the larger it is.
+///
+/// The blur runs on a reduced copy (one cell per pixel in small areas), so a large area takes no
+/// longer than a small one, and the result is stretched back smoothly. Past the edges it sees the
+/// average color of the area: repeating the edge pixels, as blurs usually do, would keep a letter
+/// that touches the edge.
+fn blur(img: &mut RgbaImage, x: u32, y: u32, w: u32, h: u32) {
+    let cell = cover_strength(w, h, BLUR_RATIO, BLUR_SIGMA) / BLUR_SIGMA;
+    let cells = |len: u32| ((len as f32 / cell).round() as u32).max(1);
+    let (cols, rows) = (cells(w), cells(h));
+    let means = cell_means(img, (x, y, w, h), cols, rows);
+    let average = *cell_means(&means, (0, 0, cols, rows), 1, 1).get_pixel(0, 0);
+    let mut grid = RgbaImage::from_pixel(cols + 2 * BLUR_PAD, rows + 2 * BLUR_PAD, average);
+    image::imageops::replace(&mut grid, &means, BLUR_PAD as i64, BLUR_PAD as i64);
+    let grid = image::imageops::fast_blur(&grid, BLUR_SIGMA);
+
+    // For each pixel, the grid cell before it and how far it is toward the next one.
+    let positions = |len: u32, cells: u32| -> Vec<(usize, f32)> {
+        (0..len)
+            .map(|i| {
+                let p = (i as f32 + 0.5) * cells as f32 / len as f32 - 0.5 + BLUR_PAD as f32;
+                (p as usize, p.fract())
+            })
+            .collect()
+    };
+    let (xs, ys) = (positions(w, cols), positions(h, rows));
+    let (stride, grid_stride) = (img.width() as usize * 4, grid.width() as usize * 4);
+    let mut line = vec![0f32; grid_stride];
+    for (py, &(gy, ty)) in ys.iter().enumerate() {
+        let (above, below) = grid.as_raw()[gy * grid_stride..][..2 * grid_stride].split_at(grid_stride);
+        for ((v, &a), &b) in line.iter_mut().zip(above).zip(below) {
+            *v = a as f32 + (b as f32 - a as f32) * ty;
+        }
+        let start = (y as usize + py) * stride + x as usize * 4;
+        let row = &mut img.as_mut()[start..start + w as usize * 4];
+        for (out, &(gx, tx)) in row.as_chunks_mut::<4>().0.iter_mut().zip(&xs) {
+            let (left, right) = line[gx * 4..][..8].split_at(4);
+            for ((o, &a), &b) in out.iter_mut().zip(left).zip(right) {
+                *o = (a + (b - a) * tx + 0.5) as u8;
             }
         }
     }
@@ -2286,6 +2379,126 @@ mod tests {
         assert!(edge > 20 && edge < 235, "the black/white edge turns gray: {edge}");
         assert_eq!(img.get_pixel(59, 45).0, [0, 0, 0, 255], "nothing changes outside the area");
         assert_eq!(img.get_pixel(60, 45).0, [255, 255, 255, 255]);
+    }
+
+    /// The digits of a phone number in the interface's heavier font, on a light or dark background,
+    /// and the box that fits them exactly: the first and last strokes touch its edges.
+    fn digits(size: f32, dark: bool) -> (RgbaImage, (Point, Point)) {
+        let font = FontArc::try_from_slice(include_bytes!("../assets/fonts/Inter-SemiBold.ttf")).unwrap();
+        let (paper, ink) = if dark { ([24, 26, 31, 255], [235, 235, 235, 255]) } else { ([255; 4], [20, 20, 20, 255]) };
+        let mut img = RgbaImage::from_pixel((size * 9.0) as u32, (size * 2.0) as u32, image::Rgba(paper));
+        draw_text(&mut img, (size * 0.5, size * 0.4), "11987654321", ink, size, &font);
+        let marked = || img.enumerate_pixels().filter(|(_, _, p)| p.0 != paper);
+        let min = (marked().map(|p| p.0).min().unwrap(), marked().map(|p| p.1).min().unwrap());
+        let max = (marked().map(|p| p.0).max().unwrap() + 1, marked().map(|p| p.1).max().unwrap() + 1);
+        (img, ((min.0 as f32, min.1 as f32), (max.0 as f32, max.1 as f32)))
+    }
+
+    /// Contrast inside the box: the largest difference and the standard deviation of the red channel.
+    fn contrast(img: &RgbaImage, (a, b): (Point, Point)) -> (f32, f32) {
+        let area = image::imageops::crop_imm(img, a.0 as u32, a.1 as u32, (b.0 - a.0) as u32, (b.1 - a.1) as u32).to_image();
+        let values: Vec<f32> = area.pixels().map(|p| p.0[0] as f32).collect();
+        let mean = values.iter().sum::<f32>() / values.len() as f32;
+        let variance = values.iter().map(|v| (v - mean).powi(2)).sum::<f32>() / values.len() as f32;
+        let range = values.iter().copied().fold(0.0, f32::max) - values.iter().copied().fold(255.0, f32::min);
+        (range, variance.sqrt())
+    }
+
+    #[test]
+    fn blur_and_pixelate_leave_little_of_digits_of_any_size() {
+        for size in [12.0, 16.0, 20.0, 28.0, 40.0, 48.0, 100.0, 200.0] {
+            for dark in [false, true] {
+                let (img, (a, b)) = digits(size, dark);
+                let (_, before) = contrast(&img, (a, b));
+                let mut blurred = img.clone();
+                apply(&mut blurred, &Op::Blur { a, b }, &test_font());
+                let (blur_range, blur_left) = contrast(&blurred, (a, b));
+                let mut blocks = img;
+                apply(&mut blocks, &Op::Pixelate { a, b }, &test_font());
+                let (block_range, blocks_left) = contrast(&blocks, (a, b));
+                let (blur_left, blocks_left) = (blur_left / before, blocks_left / before);
+                println!(
+                    "{size} px, dark {dark}: blur {blur_range} ({:.0}%), pixelate {block_range} ({:.0}%)",
+                    blur_left * 100.0,
+                    blocks_left * 100.0
+                );
+                assert!(blur_range <= 60.0 && blur_left < 0.15, "blur, {size} px: {blur_range}, {blur_left}");
+                assert!(blocks_left < 0.45, "pixelate, {size} px: {block_range}, {blocks_left}");
+            }
+        }
+    }
+
+    #[test]
+    fn blur_and_pixelate_do_not_keep_a_stroke_at_the_edge() {
+        // A thin "1" against each edge of the box, with a width that doesn't divide into blocks.
+        let (a, b) = ((20.0, 20.0), (142.0, 50.0));
+        let left = (20..22, 20..50);
+        let right = (140..142, 20..50);
+        let bottom = (20..142, 48..50);
+        for (xs, ys) in [left, right, bottom] {
+            let mut img = white(170, 70);
+            for y in ys {
+                for x in xs.clone() {
+                    img.put_pixel(x, y, image::Rgba([0, 0, 0, 255]));
+                }
+            }
+            for op in [Op::Blur { a, b }, Op::Pixelate { a, b }] {
+                let mut out = img.clone();
+                apply(&mut out, &op, &test_font());
+                let (range, _) = contrast(&out, (a, b));
+                println!("stroke at {xs:?}, {op:?}: {range}");
+                assert!(range < 45.0, "stroke at {xs:?}, {op:?}: {range}");
+            }
+        }
+    }
+
+    #[test]
+    fn blur_and_pixelate_grow_with_the_area_from_the_same_minimum() {
+        let blur = |w, h| cover_strength(w, h, BLUR_RATIO, BLUR_SIGMA);
+        let block = |w, h| cover_strength(w, h, PIXEL_RATIO, PIXEL_BLOCK);
+        assert_eq!((blur(300, 20), block(300, 24)), (7.0, 12.0), "small areas look as before");
+        assert_eq!((blur(300, 100), blur(100, 300)), (35.0, 35.0), "the shorter side counts");
+        assert_eq!((blur(900, 120), block(900, 120)), (42.0, 60.0));
+        assert_eq!((blur(3840, 2160), block(3840, 2160)), (169.5, 187.5));
+        // No block is narrower than the minimum, except in areas narrower than that.
+        for len in 12..400 {
+            let parts = (len as f32 / PIXEL_BLOCK) as u32;
+            assert!(split_evenly(len, parts).windows(2).all(|p| p[1] - p[0] >= 12), "{len}");
+        }
+    }
+
+    #[test]
+    fn blur_and_pixelate_handle_tiny_thin_and_flat_areas() {
+        let gray = image::Rgba([90, 120, 200, 255]);
+        for (w, h) in [(1, 1), (3, 200), (200, 3), (641, 359)] {
+            for op in [Op::Blur { a: (0.0, 0.0), b: (999.0, 999.0) }, Op::Pixelate { a: (0.0, 0.0), b: (999.0, 999.0) }] {
+                let mut img = RgbaImage::from_pixel(w, h, gray);
+                apply(&mut img, &op, &test_font());
+                assert!(img.pixels().all(|p| *p == gray), "a flat color stays the same: {w}x{h} {op:?}");
+            }
+        }
+    }
+
+    /// Prints how long the two take on a full 4K screen, since they are redrawn while dragging:
+    /// `cargo test cover_timing -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn cover_timing() {
+        let img = RgbaImage::from_fn(3840, 2160, |x, y| image::Rgba([(x * y) as u8, x as u8, y as u8, 255]));
+        for (w, h) in [(3840.0, 2160.0), (3840.0, 40.0), (600.0, 300.0)] {
+            for op in [Op::Blur { a: (0.0, 0.0), b: (w, h) }, Op::Pixelate { a: (0.0, 0.0), b: (w, h) }] {
+                let mut times: Vec<f64> = (0..9)
+                    .map(|_| {
+                        let mut out = img.clone();
+                        let start = std::time::Instant::now();
+                        apply(&mut out, &op, &test_font());
+                        start.elapsed().as_secs_f64() * 1000.0
+                    })
+                    .collect();
+                times.sort_by(f64::total_cmp);
+                println!("{op:?}: {:.1} ms (median of 9)", times[4]);
+            }
+        }
     }
 
     #[test]

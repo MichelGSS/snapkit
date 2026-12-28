@@ -262,6 +262,9 @@ const PALETTE: [Color32; 6] = [
 
 const HIGHLIGHT_COLOR: Rgba = [255, 235, 60, 255];
 
+/// Color of the bars that Auto-redact puts over sensitive data. It must stay opaque.
+const REDACT_COLOR: Rgba = [20, 20, 20, 255];
+
 /// egui's default font, reused to draw text on the image.
 pub fn default_font() -> FontArc {
     let defs = egui::FontDefinitions::default();
@@ -893,22 +896,28 @@ impl Editor {
         self.select(self.history.ops().len() - 1);
     }
 
-    /// Applies a batch of `(x1, y1, x2, y2)` redaction regions as editable Blur (or Pixelate)
-    /// objects in a single undo step and selects them.
+    /// Covers a batch of `(x1, y1, x2, y2)` regions with solid bars, whatever the active tool, in a
+    /// single undo step, and selects them. The bars are filled rectangles, editable like any other.
+    ///
+    /// Blur and Pixelate keep traces of what is underneath; a solid bar keeps none. The corners go
+    /// out to whole pixels, so the smoothing of the edges doesn't let the capture show through.
     pub fn apply_redactions(&mut self, boxes: &[(f32, f32, f32, f32)]) -> usize {
         if boxes.is_empty() {
             return 0;
         }
         self.commit_pending_text();
-        let use_pixelate = self.tool == Tool::Pixelate;
+        let width = self.width;
         let ops: Vec<Op> = boxes
             .iter()
-            .map(|&(x1, y1, x2, y2)| {
-                if use_pixelate {
-                    Op::Pixelate { a: (x1, y1), b: (x2, y2) }
-                } else {
-                    Op::Blur { a: (x1, y1), b: (x2, y2) }
-                }
+            .map(|&(x1, y1, x2, y2)| Op::Rect {
+                a: (x1.floor(), y1.floor()),
+                b: (x2.ceil(), y2.ceil()),
+                color: REDACT_COLOR,
+                width,
+                filled: true,
+                dashed: false,
+                angle: 0.0,
+                radius: 0.0,
             })
             .collect();
         let count = ops.len();
@@ -1273,8 +1282,8 @@ impl Editor {
             if ui
                 .button(t!("Ocultar dados sensíveis (OCR)", "Auto-redact sensitive data (OCR)"))
                 .on_hover_text(t!(
-                    "Detecta e-mails, CPFs, cartões, telefones, IPs e chaves de API na imagem e aplica desfoque editável.",
-                    "Detects emails, IDs, cards, phones, IPs, and API keys in the image and applies editable blur boxes."
+                    "Detecta e-mails, CPFs, cartões, telefones, IPs e chaves de API na imagem e cobre cada um com uma tarja preta editável.",
+                    "Detects emails, IDs, cards, phones, IPs, and API keys in the image and covers each one with an editable black bar."
                 ))
                 .clicked()
             {
@@ -1339,7 +1348,7 @@ impl Editor {
                 op = Some(Op::Shadow { size: 24 });
             }
             ui.separator();
-            ui.weak(t!("Plano de fundo (Mockup)", "Background mockup"));
+            ui.weak(t!("Plano de fundo (mockup)", "Background mockup"));
             let preset_idx = (self.beautify_preset as usize).min(render::BEAUTIFY_PRESETS.len() - 1);
             let (_, _, pt_name, en_name) = render::BEAUTIFY_PRESETS[preset_idx];
             egui::ComboBox::from_id_salt("beautify_preset")
@@ -3480,5 +3489,60 @@ mod tests {
         // One undo removes both auto-redactions together!
         ed.undo();
         assert_eq!(ed.ops().len(), 1);
+    }
+
+    #[test]
+    fn auto_redaction_bars_are_opaque_to_the_last_pixel_with_any_tool() {
+        let ctx = egui::Context::default();
+        // Noise in every channel, taller than the 8191 px tiles that tiny-skia splits large images in.
+        let mut seed = 7u32;
+        let noise = RgbaImage::from_fn(90, 8300, |_, _| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let [r, g, b, _] = seed.to_be_bytes();
+            image::Rgba([r, g, b, 255])
+        });
+        let boxes = [
+            (10.3, 12.7, 40.6, 25.2),
+            (50.5, 0.0, 90.0, 9.5),
+            (0.0, 40.01, 7.99, 44.99),
+            (20.9, 8180.4, 61.1, 8200.6),
+        ];
+        for tool in [Tool::Select, Tool::Blur, Tool::Pixelate, Tool::Rect, Tool::Arrow] {
+            let mut ed = Editor::new(&ctx, noise.clone(), Color32::WHITE);
+            ed.tool = tool;
+            (ed.dashed, ed.filled, ed.rect_radius) = (true, false, 24.0);
+            assert_eq!(ed.apply_redactions(&boxes), boxes.len());
+            for op in ed.ops() {
+                assert!(matches!(op, Op::Rect { filled: true, dashed: false, color: [_, _, _, 255], .. }), "{op:?}");
+            }
+            for (x, y, p) in ed.image().enumerate_pixels() {
+                let covered = boxes.iter().any(|&(x1, y1, x2, y2): &(f32, f32, f32, f32)| {
+                    (x1.floor()..x2.ceil()).contains(&(x as f32)) && (y1.floor()..y2.ceil()).contains(&(y as f32))
+                });
+                let expected = if covered { REDACT_COLOR } else { noise.get_pixel(x, y).0 };
+                assert_eq!(p.0, expected, "pixel ({x}, {y}), tool {tool:?}");
+            }
+            // The library reopens the annotations from JSON: same image.
+            let json = serde_json::to_string(ed.ops()).unwrap();
+            let reopened = History::from_parts(noise.clone(), serde_json::from_str(&json).unwrap(), default_font());
+            assert_eq!(reopened.image().as_raw(), ed.image().as_raw());
+        }
+    }
+
+    #[test]
+    fn a_single_auto_redaction_bar_is_selected_and_stays_editable() {
+        let ctx = egui::Context::default();
+        let mut ed = Editor::new(&ctx, RgbaImage::from_pixel(200, 120, image::Rgba(WHITE)), Color32::WHITE);
+        ed.apply_redactions(&[(10.2, 10.2, 60.0, 30.0)]);
+        assert_eq!((ed.selection(), ed.tool), (Some(0), Tool::Select));
+        let mut moved = ed.ops()[0].clone();
+        moved.translate(100.0, 50.0);
+        ed.change(0, moved);
+        assert_eq!(ed.image().get_pixel(30, 20).0, WHITE);
+        assert_eq!(ed.image().get_pixel(130, 70).0, REDACT_COLOR);
+        ed.undo();
+        assert_eq!(ed.image().get_pixel(30, 20).0, REDACT_COLOR);
+        ed.undo();
+        assert!(ed.is_blank());
     }
 }

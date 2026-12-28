@@ -6,8 +6,8 @@
 //!
 //! Controls on a pinned window:
 //! - **Drag** with the left mouse button to move across monitors
-//! - **Mouse wheel** to zoom (`25%`–`400%`), anchored at the cursor
-//! - **Ctrl + mouse wheel** to change opacity (`20%`–`100%`)
+//! - **Mouse wheel** to zoom (`25%` to `400%`), anchored at the cursor
+//! - **Ctrl + mouse wheel** to change opacity (`20%` to `100%`)
 //! - **Ctrl + C** to copy the image to the clipboard
 //! - **Right-click** for the context menu (Copy, Zoom, Opacity, Close)
 //! - **Double-click**, **middle-click**, or **Esc** to close
@@ -387,7 +387,7 @@ unsafe extern "system" fn pin_wnd_proc(
                         biCompression: BI_RGB,
                         ..std::mem::zeroed()
                     };
-                    SetStretchBltMode(dc, HALFTONE as i32);
+                    SetStretchBltMode(dc, HALFTONE);
                     SetBrushOrgEx(dc, 0, 0, std::ptr::null_mut());
                     StretchDIBits(
                         dc,
