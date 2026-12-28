@@ -1,0 +1,13 @@
+{
+  "title": "Referência",
+  "icon": "BookOpen",
+  "pages": [
+    "keyboard-shortcuts",
+    "capture-modes",
+    "editor-tools",
+    "preferences",
+    "files-and-folders",
+    "command-line",
+    "requirements-and-limits"
+  ]
+}

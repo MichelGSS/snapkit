@@ -1,0 +1,98 @@
+---
+title: "Ocultar senhas e dados pessoais"
+description: "Cubra segredos com Ocultar dados ou uma caixa sólida, suavize detalhes de baixo risco com desfoque e retire conteúdo privado antes de compartilhar."
+---
+
+Capturas de tela costumam mostrar mais do que você pretendia compartilhar: endereços de e-mail, nomes de clientes, tokens, URLs internas. Oculte essas informações no editor antes de copiar ou salvar a imagem.
+
+Escolha o método adequado ao conteúdo:
+
+| Método | Resultado | Use para |
+|---|---|---|
+| [Ocultar dados](#ocultar-dados-automaticamente) | Tarjas sólidas sobre os dados sensíveis que o SnapKit encontra | Uma primeira passada em qualquer captura |
+| [Retângulo preenchido](#cobrir-uma-área-manualmente) | Uma forma sólida sobre a área que você escolher | Senhas, chaves, nomes e tudo o que o Ocultar dados não encontrou |
+| [Desfocar ou Pixelizar](#desfocar-ou-pixelizar-conteúdo-de-baixo-risco) | Texto difícil de ler | Conteúdo que você quer deixar em segundo plano, não segredos |
+| [Cortar faixa](#remover-uma-faixa-com-conteúdo-privado) | A faixa é removida da imagem | Linhas, colunas ou blocos inteiros |
+
+## Ocultar dados automaticamente
+
+O recurso **Ocultar dados** lê a imagem com reconhecimento de texto no seu computador. Ele cobre endereços de e-mail, chaves de API e tokens, senhas que vêm depois de um rótulo, números de cartão, CPF e CNPJ, números de telefone e endereços IP.
+
+1. Abra a captura no editor.
+2. Selecione **Ocultar dados** na barra superior.
+
+   O SnapKit coloca uma tarja preta sólida sobre cada item que encontra. A barra de status mostra quantos itens foram cobertos.
+
+3. Compare as tarjas com a imagem, linha por linha.
+4. Cubra o que tiver ficado de fora, como descrito na próxima seção.
+
+Cada tarja é um objeto, então você pode movê-la, redimensioná-la ou apagá-la como qualquer outra anotação. Para remover todas as tarjas de uma vez, pressione **Ctrl+Z** logo depois de usar **Ocultar dados**.
+
+<Callout type="warn">
+O reconhecimento de texto pode não perceber textos pequenos, estilizados ou com pouco contraste. O **Ocultar dados** também não procura nomes de pessoas, endereços residenciais nem URLs internas. Sempre revise a imagem antes de compartilhá-la.
+</Callout>
+
+## Cobrir uma área manualmente
+
+Um retângulo preenchido substitui a área por uma cor sólida, então nada do original aparece na imagem copiada ou salva.
+
+1. No editor, selecione **Retângulo**.
+2. Selecione **Preencher** na barra de opções.
+3. Selecione uma das amostras de cor.
+
+   As amostras são totalmente opacas. Uma cor criada por você em **Outra cor** pode ficar parcialmente transparente e deixar o conteúdo aparecer.
+
+4. Se **Cantos** estiver acima de 0, mude para 0 para que os cantos também fiquem cobertos.
+5. Arraste sobre a informação que você quer ocultar.
+
+Se você estiver na anotação rápida, pressione **Ctrl+E** primeiro para continuar no editor. A barra da anotação rápida não tem **Preencher** nem **Ocultar dados**.
+
+<Callout type="warn">
+Não use a **Borracha** sobre uma cobertura. A borracha traz de volta os pixels originais, inclusive os que você ocultou.
+</Callout>
+
+## Desfocar ou pixelizar conteúdo de baixo risco
+
+**Desfocar** e **Pixelizar** deixam o texto difícil de ler sem chamar atenção para ele. O efeito fica mais forte conforme a área aumenta.
+
+<MediaFrame
+  src="/media/hide-sensitive-data.gif"
+  alt="Demonstração animada: um e-mail e um telefone sendo desfocados e outros campos de um formulário de exemplo sendo pixelizados."
+  caption="Desfocar e Pixelizar reduzem o peso visual de uma área. Os dados mostrados são fictícios."
+  badge="GIF"
+/>
+
+1. No editor ou na barra da anotação rápida, selecione **Pixelizar** ou **Desfocar**.
+2. Arraste sobre o conteúdo que você quer deixar em segundo plano.
+
+<MediaFrame
+  src="/media/editor-hide-data.png"
+  alt="Editor do SnapKit com e-mail e telefone desfocados e outros campos pixelizados."
+  caption="Áreas desfocadas e pixelizadas no editor, todas ainda editáveis."
+/>
+
+<Callout type="warn">
+Não use **Desfocar** nem **Pixelizar** para senhas, chaves ou dados pessoais. Às vezes é possível reconstruir um texto desfocado ou pixelizado. Use uma cobertura sólida.
+</Callout>
+
+## Remover uma faixa com conteúdo privado
+
+Se uma linha inteira de uma tabela ou um bloco de uma página não puder aparecer de forma alguma, remova essa parte.
+
+1. No editor, selecione **Cortar faixa** no grupo **Imagem**.
+2. Arraste para baixo sobre as linhas para remover uma faixa horizontal, ou para o lado para remover uma faixa vertical.
+
+O SnapKit remove a faixa e une as duas partes restantes.
+
+## Antes de compartilhar a imagem
+
+- Confira a imagem inteira, incluindo miniaturas, títulos de abas, avisos de notificação e a barra de tarefas. Use [Recortar](/pt/docs/how-to/crop-resize-frame#recortar) para remover as áreas de que você não precisa.
+- Compartilhe a imagem que você copiou, salvou ou exportou. Ela é plana e contém apenas o que você vê no editor.
+- Não compartilhe a pasta da biblioteca. Para cada captura que você edita, a pasta `Pictures/SnapKit` também guarda um arquivo `.base.png` com o conteúdo original, sem nenhuma cobertura, corte ou recorte. É ele que permite continuar editando a captura mais tarde. Consulte [Arquivos e pastas](/pt/docs/reference/files-and-folders#biblioteca-de-capturas).
+
+## Relacionados
+
+- [Recortar, redimensionar, girar e emoldurar uma imagem](/pt/docs/how-to/crop-resize-frame)
+- [Ferramentas e opções do editor](/pt/docs/reference/editor-tools)
+- [Como funcionam as anotações](/pt/docs/explanation/annotations)
+- [Por que o SnapKit é 100% local](/pt/docs/explanation/local-first)

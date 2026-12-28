@@ -1,0 +1,61 @@
+---
+title: "Por que o SnapKit é 100% local"
+description: "Saiba o que rodar localmente significa em cada recurso, qual é o único momento em que o SnapKit acessa a internet e o que essa solicitação contém."
+---
+
+O SnapKit não tem conta, serviço na nuvem, análise de uso nem telemetria. Tudo o que ele faz, incluindo reconhecimento de texto e codificação de vídeo, roda no seu computador, e suas capturas nunca saem dele.
+
+A única exceção é a verificação de atualizações, e a decisão é sua. Consulte [Atualizações](#atualizações).
+
+## Capturas de tela são sensíveis por natureza
+
+Quem escreve documentação captura aquilo em que está trabalhando: consoles de administração, chamados de clientes, painéis internos, código, arquivos de configuração, mensagens de erro com tokens. Uma ferramenta de captura de tela vê tudo isso.
+
+Muitas ferramentas de captura enviam imagens para um servidor para compartilhá-las, reconhecer texto ou "melhorar o produto". Mesmo quando isso é feito com cuidado, suas capturas saem do seu controle. Em ambientes regulados, como saúde, finanças ou serviços públicos, a ferramenta pode nem ser permitida.
+
+O SnapKit adota a abordagem oposta: se um recurso não pode rodar localmente, o SnapKit não o inclui.
+
+## O que "local" significa na prática
+
+| Recurso | Como ele permanece local |
+|---|---|
+| Captura | As funções de captura de tela do próprio sistema operacional |
+| Anotação | Desenhada na memória pelo renderizador do próprio SnapKit |
+| Reconhecimento de texto | Tesseract e um modelo neural no Windows, Tesseract no Linux e o framework Vision da Apple no macOS, sempre no seu computador |
+| Vídeo e GIF | FFmpeg, executado como um processo local |
+| Biblioteca | Arquivos de imagem e vídeo e um índice JSON na sua pasta **Imagens** |
+| Preferências | Um arquivo JSON na sua [pasta de preferências](/pt/docs/reference/files-and-folders) |
+
+Como nada depende de um servidor, o SnapKit funciona da mesma forma em um avião, em uma rede isolada ou atrás de um proxy restritivo.
+
+## Atualizações
+
+O SnapKit pode verificar se existe uma versão mais recente. É o único momento em que ele acessa a internet, e só faz isso quando você pede:
+
+- **Verificar atualização**, em **Preferências**, consulta uma vez.
+- **Verificar automaticamente (uma vez por dia)** vem desativada por padrão. Quando ativada, o SnapKit apenas avisa sobre uma versão nova. Ele nunca instala nada sem um clique seu.
+
+A verificação lê o lançamento mais recente na API pública do GitHub. A solicitação leva o nome e a versão do SnapKit e nada mais: nenhum identificador, nenhuma configuração, nada sobre suas capturas. O GitHub, como qualquer site, vê o endereço IP da solicitação.
+
+O botão **Atualizar agora** está disponível quando você usou o instalador do Windows. O SnapKit baixa o novo instalador do mesmo lançamento no GitHub, compara-o com a soma de verificação SHA-256 que o GitHub publica para ele e só o executa se as duas coincidirem. No macOS, no Linux e em uma cópia portátil, o SnapKit abre a página de download.
+
+## Gratuito e aberto
+
+O SnapKit é distribuído sob a [Licença MIT](https://github.com/MichelGSS/snapkit/blob/main/LICENSE). Você pode usá-lo no trabalho e em casa, compartilhá-lo com a sua equipe, ler cada linha do código-fonte e modificá-lo. Não há plano pago nem recurso bloqueado.
+
+Os componentes de terceiros incluídos mantêm as próprias licenças de código aberto. Eles estão listados em [THIRD-PARTY-NOTICES.md](https://github.com/MichelGSS/snapkit/blob/main/THIRD-PARTY-NOTICES.md).
+
+## Leve desde o projeto
+
+O SnapKit é um único programa nativo escrito em Rust. Ele não inclui um motor de navegador, não instala serviços e não executa nada em segundo plano além do próprio processo. Quando você sai dele, nada continua em execução.
+
+## Seus dados continuam sendo seus
+
+- Suas capturas são arquivos PNG, MP4 e GIF comuns, que você pode mover, apagar ou incluir no seu backup.
+- Desinstalar o SnapKit mantém suas capturas no lugar.
+- Duas pastas guardam tudo o que o SnapKit salva por conta própria. Consulte [Remover tudo](/pt/docs/reference/files-and-folders#remover-tudo).
+
+## Relacionados
+
+- [Ocultar senhas e dados pessoais](/pt/docs/how-to/hide-sensitive-data)
+- [Como funciona o reconhecimento de texto](/pt/docs/explanation/text-recognition)

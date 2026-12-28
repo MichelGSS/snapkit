@@ -1,0 +1,43 @@
+---
+title: "Como funcionam a captura com rolagem e a captura panorâmica"
+description: "Entenda como o SnapKit une fotos sobrepostas em uma imagem longa, como trata cabeçalhos fixos e por que animações podem estragar o resultado."
+---
+
+Os dois modos resolvem o mesmo problema: montar uma imagem grande a partir de várias capturas sobrepostas. A diferença é quem faz a rolagem.
+
+## Captura com rolagem automática
+
+1. O SnapKit traz a janela que está sob a área para a frente, para que nada a cubra durante a captura.
+2. Ele rola a área de volta ao início (topo ou esquerda) com a roda do mouse.
+3. Ele tira uma foto, rola um passo, espera o conteúdo parar (duas fotos seguidas iguais) e tira a próxima.
+4. Para cada nova foto, ele calcula quanto o conteúdo se moveu e acrescenta apenas a parte nova.
+5. Ele para quando vários passos seguidos não movem o conteúdo (o fim foi alcançado), quando você pressiona **Esc** ou quando um [limite](/pt/docs/reference/requirements-and-limits#limites-de-captura) é atingido.
+
+O SnapKit adapta o tamanho de cada passo à área, para que a maior parte seja nova e o restante se sobreponha à foto anterior. Se um aplicativo ignorar um passo, o SnapKit tenta de novo antes de concluir que chegou ao fim. Se um passo for longo demais e as fotos não se sobrepuserem, ele volta e tenta com um passo menor.
+
+Para as duas direções, o SnapKit captura uma faixa vertical completa em cada posição horizontal e une as faixas lado a lado.
+
+## Captura panorâmica
+
+No modo panorâmico, o SnapKit observa a área enquanto você rola. Cada nova foto é comparada com a anterior para descobrir quanto o conteúdo se moveu, em qualquer uma das quatro direções, e colada nessa posição em um mosaico que vai crescendo.
+
+Se não for possível posicionar uma foto, geralmente porque você rolou demais entre uma e outra, ela é contada como perdida e ignorada. A próxima foto é comparada com a última que deu certo, então basta rolar um pouco para trás para se recuperar.
+
+## Como o SnapKit encontra a sobreposição
+
+O SnapKit usa três métodos, começando pelo mais rápido.
+
+**Assinaturas de linha.** Cada linha de pixels recebe uma impressão digital curta. Se a área inteira rolou junta, as impressões da nova foto correspondem a uma sequência de impressões da antiga, e o deslocamento é exato. Esse método também detecta cabeçalhos e rodapés fixos: linhas idênticas no topo e na base das duas fotos não se movem, então são mantidas uma única vez, sem repetição. A borda direita é ignorada, porque a barra de rolagem se move em cada foto.
+
+**Votação de pixels.** Quando partes da área não se movem, como uma barra lateral fixa ou um papel de parede atrás dos balões de uma conversa, linhas inteiras deixam de corresponder. O SnapKit então recolhe tiras finas de pixels ao longo da direção do movimento e deixa cada pixel "informativo" (diferente do vizinho) votar nos deslocamentos em que corresponde. Tiras que não se movem não votam. O deslocamento com mais votos vence, desde que pelo menos um terço das evidências concorde e que ele esteja claramente à frente dos demais. Pequenas diferenças de cor causadas por suavização de bordas ou compressão são toleradas.
+
+**Comparação de cores.** Em escalas de tela diferentes de 100%, a mesma linha de texto pode ser desenhada de forma um pouco diferente depois de cada rolagem, então as correspondências exatas ficam raras. O SnapKit então compara as cores das duas fotos em cada deslocamento possível e escolhe a correspondência mais próxima.
+
+## Por que conteúdo em movimento atrapalha
+
+Os três métodos partem do princípio de que, entre duas fotos, o conteúdo apenas se moveu. Um vídeo em reprodução, um banner animado ou um contador ao vivo altera pixels que deveriam continuar iguais. Quando muita coisa muda, nenhum deslocamento vence e o SnapKit para com **o conteúdo mudou de um jeito que não deu para costurar**. Pausar as animações, ou capturar apenas a parte que rola, evita o problema.
+
+## Relacionados
+
+- [Capturar uma página longa com rolagem](/pt/docs/how-to/capture-scrolling)
+- [Capturar uma área que você mesmo rola (panorâmica)](/pt/docs/how-to/capture-panoramic)

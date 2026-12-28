@@ -1,0 +1,47 @@
+---
+title: "Capturar uma página longa com rolagem"
+description: "Transforme em uma única imagem uma página, conversa ou tabela larga que não cabe na tela e obtenha bons resultados em páginas difíceis."
+---
+
+A captura com rolagem registra uma página da web, documento, conversa ou lista inteira que não cabe na tela. O SnapKit rola a área para você, tira uma foto em cada etapa e une todas em uma única imagem alta (ou larga).
+
+## Capturar com o botão Rolagem
+
+1. Abra a página que você deseja capturar e role até onde a captura deve começar. O SnapKit volta ao topo antes de iniciar.
+2. No SnapKit, selecione **Rolagem** na barra superior.
+3. Selecione a janela ou arraste sobre a parte que rola, por exemplo apenas o painel de conteúdo de um navegador.
+4. Se você arrastou uma área, ajuste-a se necessário e pressione **Enter**, ou selecione **Capturar**. Selecionar uma janela inicia imediatamente.
+
+<Callout type="info">
+No macOS, o SnapKit precisa da permissão **Acessibilidade** para rolar por você. No Linux, ele precisa do pacote `xdotool`. Consulte [Instalar, atualizar ou desinstalar o SnapKit](/pt/docs/how-to/install).
+</Callout>
+
+O SnapKit oculta a própria janela, enquadra a área em laranja e rola para baixo até o fim do conteúdo. O resultado é aberto no editor. Pressione **Esc** para parar antes. O SnapKit mantém o que já foi capturado.
+
+## Capturar na horizontal ou em ambas as direções
+
+1. Pressione **Alt+Shift+S** ou selecione **Região**.
+2. Mova o ponteiro sobre uma janela grande. Setas aparecem sobre ela.
+3. Selecione a seta para a direção desejada:
+
+   | Seta | Captura |
+   |---|---|
+   | Vertical | A página de cima para baixo |
+   | Horizontal | A página da esquerda para a direita, para tabelas largas e linhas do tempo |
+   | Ambas as direções | Uma grade completa, para conteúdo maior que a janela nas duas direções |
+
+## Obter um resultado limpo
+
+- **Feche ou pause conteúdos em movimento.** Vídeos, animações e contadores ao vivo mudam entre uma foto e outra e podem interromper a união.
+- **Mantenha o ponteiro parado.** O SnapKit rola usando a roda do mouse sobre a área. Mover o mouse durante a captura envia a rolagem para outro lugar.
+- **Selecione apenas a parte que rola.** Cabeçalhos, rodapés e barras laterais fixos aparecem uma única vez no resultado. Botões flutuantes, como o balão de um chat ou **Voltar ao topo**, se repetem ao longo da imagem, então deixe-os fora da área quando possível.
+- **Use a captura panorâmica em páginas difíceis.** Alguns aplicativos rolam em passos irregulares ou carregam conteúdo conforme você avança. Com a [captura panorâmica](/pt/docs/how-to/capture-panoramic), você mesmo rola no seu ritmo.
+
+## Limites
+
+Uma captura com rolagem para quando a imagem chega a 32.000 pixels na direção da rolagem ou depois de 300 passos de rolagem. A barra de status mostra por que a captura parou, por exemplo **chegou ao fim da rolagem**.
+
+## Relacionados
+
+- [Capturar uma área que você mesmo rola (panorâmica)](/pt/docs/how-to/capture-panoramic)
+- [Como funcionam a captura com rolagem e a captura panorâmica](/pt/docs/explanation/scrolling-capture)

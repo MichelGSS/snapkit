@@ -1,0 +1,118 @@
+---
+title: "Arquivos e pastas"
+description: "Descubra onde ficam capturas, gravações, originais e preferências em cada sistema, como os arquivos são nomeados e como fazer backup ou remover."
+---
+
+O SnapKit mantém tudo no seu computador, em arquivos e pastas comuns que você pode abrir, copiar para um backup ou apagar.
+
+| O quê | Windows | macOS | Linux |
+|---|---|---|---|
+| Preferências e log de erros | `%APPDATA%\SnapKit` | `~/Library/Application Support/SnapKit` | `~/.config/SnapKit` |
+| Biblioteca de capturas e gravações | `Pictures\SnapKit` | `~/Pictures/SnapKit` | `~/Pictures/SnapKit` |
+| Programa | `%LOCALAPPDATA%\Programs\SnapKit` | `/Applications/SnapKit.app` | `/usr/lib/snapkit` (`.deb`) |
+
+<Tabs items={['Windows', 'macOS', 'Linux']}>
+  <Tab value="Windows">
+    <Files>
+      <Folder name="%APPDATA%\SnapKit" defaultOpen>
+        <File name="config.json" />
+        <File name="error.log" />
+      </Folder>
+      <Folder name="Pictures\SnapKit" defaultOpen>
+        <Folder name=".miniaturas" />
+        <File name="index.json" />
+        <File name="2026-11-10_14-05-32.png" />
+        <File name="2026-11-10_14-05-32.base.png" />
+        <File name="2026-11-10_14-05-32.snap.json" />
+        <File name="2026-11-10_14-10-03.mp4" />
+        <File name="2026-11-10_14-13-05.gif" />
+      </Folder>
+    </Files>
+  </Tab>
+  <Tab value="macOS">
+    <Files>
+      <Folder name="~/Library/Application Support/SnapKit" defaultOpen>
+        <File name="config.json" />
+        <File name="error.log" />
+      </Folder>
+      <Folder name="~/Pictures/SnapKit" defaultOpen>
+        <Folder name=".miniaturas" />
+        <File name="index.json" />
+        <File name="2026-11-10_14-05-32.png" />
+        <File name="2026-11-10_14-05-32.base.png" />
+        <File name="2026-11-10_14-05-32.snap.json" />
+        <File name="2026-11-10_14-10-03.mp4" />
+        <File name="2026-11-10_14-13-05.gif" />
+      </Folder>
+    </Files>
+  </Tab>
+  <Tab value="Linux">
+    <Files>
+      <Folder name="~/.config/SnapKit" defaultOpen>
+        <File name="config.json" />
+        <File name="error.log" />
+      </Folder>
+      <Folder name="~/Pictures/SnapKit" defaultOpen>
+        <Folder name=".miniaturas" />
+        <File name="index.json" />
+        <File name="2026-11-10_14-05-32.png" />
+        <File name="2026-11-10_14-05-32.base.png" />
+        <File name="2026-11-10_14-05-32.snap.json" />
+        <File name="2026-11-10_14-10-03.mp4" />
+        <File name="2026-11-10_14-13-05.gif" />
+      </Folder>
+    </Files>
+  </Tab>
+</Tabs>
+
+Se uma versão antiga salvou gravações em uma pasta `SnapKit` dentro da sua pasta Vídeos (Filmes no macOS), elas continuam lá.
+
+## Biblioteca de capturas
+
+| Arquivo | Conteúdo |
+|---|---|
+| `<name>.png` | A imagem final, com as anotações. É o arquivo que você copia, exporta ou arrasta da biblioteca. |
+| `<name>.base.png` | A captura original, sem anotações, coberturas, recortes ou cortes. Existe apenas para capturas que você anotou ou editou. |
+| `<name>.snap.json` | As anotações dessa captura, para que continuem editáveis. Existe junto com o `.base.png`. |
+| `<name>.mp4`, `<name>.gif` | Gravações, trechos e GIFs |
+| `.miniaturas` | Miniaturas |
+| `index.json` | Títulos, datas, tamanhos, etiquetas e favoritos |
+
+<Callout type="warn">
+Um arquivo `.base.png` mostra tudo o que você cobriu ou removeu no editor. Se você sincronizar, compactar ou compartilhar a pasta inteira da biblioteca, esses originais vão junto. Para compartilhar uma imagem, copie-a ou exporte-a pelo SnapKit.
+</Callout>
+
+## Nomes dos arquivos
+
+| Arquivo | Padrão do nome | Exemplo |
+|---|---|---|
+| Captura | `<ano>-<mês>-<dia>_<hora>-<minuto>-<segundo>.png` | `2026-11-10_14-05-32.png` |
+| Segunda captura no mesmo segundo | O mesmo, com um sufixo | `2026-11-10_14-05-32_2.png` |
+| Gravação | `<ano>-<mês>-<dia>_<hora>-<minuto>-<segundo>.mp4` | `2026-11-10_14-10-03.mp4` |
+| Trecho salvo na biblioteca | O mesmo de uma gravação, com a hora em que você o salvou | `2026-11-10_14-12-40.mp4` |
+| GIF | O mesmo, com `.gif` | `2026-11-10_14-13-05.gif` |
+
+Enquanto uma gravação está em andamento, o SnapKit também grava arquivos temporários ao lado dela (`.video.mp4`, `.audio.wav`, `.part1.mp4` e assim por diante). Eles são removidos quando a gravação é salva.
+
+## Fazer backup ou mover a biblioteca
+
+Copie a pasta `SnapKit` inteira, que fica na sua pasta Imagens, incluindo a pasta `.miniaturas` e o arquivo `index.json`. Para restaurá-la, copie-a de volta com o SnapKit fechado.
+
+Ao iniciar, o SnapKit compara o índice com a pasta:
+
+- As capturas cujo arquivo não existe mais são removidas da lista.
+- Os arquivos PNG, MP4 e GIF com nome de captura, como `2026-11-10_14-05-32.png`, são adicionados à lista. Arquivos com outros nomes são ignorados.
+- Um índice que não pode ser lido é mantido como `index.json.bad`, e o SnapKit cria um novo.
+
+## Remover tudo
+
+1. [Desinstale o SnapKit](/pt/docs/how-to/install#desinstalar-o-snapkit).
+2. Apague a pasta de preferências e a pasta da biblioteca listadas no início desta página.
+3. Se você usou uma versão que salvava gravações na pasta Vídeos ou Filmes, apague também a pasta `SnapKit` de lá.
+
+Se o SnapKit inicia quando você entra no sistema, desative essa opção antes de desinstalar. É a única coisa que o SnapKit salva fora dessas pastas. Consulte [Início junto com o sistema](/pt/docs/reference/preferences#início-junto-com-o-sistema).
+
+## Relacionados
+
+- [Encontrar, reabrir e apagar capturas na biblioteca](/pt/docs/how-to/library)
+- [Por que o SnapKit é 100% local](/pt/docs/explanation/local-first)

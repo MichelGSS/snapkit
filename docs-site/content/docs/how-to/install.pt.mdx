@@ -1,0 +1,145 @@
+---
+title: "Instalar, atualizar ou desinstalar o SnapKit"
+description: "Escolha o pacote certo, instale o SnapKit no seu computador, conceda as permissões do macOS, mantenha o aplicativo atualizado e remova-o por completo."
+---
+
+O SnapKit oferece pacotes para **Windows**, **macOS** e **Linux** na [página de Releases](https://github.com/MichelGSS/snapkit/releases) e em [snapkitapp.xyz](https://snapkitapp.xyz/):
+
+| Plataforma | Pacote | Ideal para |
+|---|---|---|
+| Windows | `SnapKit-<version>-setup.exe` | A maioria dos usuários do Windows. Adiciona o SnapKit ao menu Iniciar e mantém suas configurações entre atualizações. |
+| Windows | `SnapKit-<version>-windows-x64.zip` | Uso portátil no Windows ou computadores em que você não pode executar instaladores. |
+| macOS | `SnapKit-<version>-macos.dmg` | A maioria dos usuários de Mac. Funciona em Apple silicon e Intel e inclui o FFmpeg para gravação de vídeo. |
+| macOS | `SnapKit-<version>-macos.zip` | O mesmo `SnapKit.app`, sem a imagem de disco. |
+| Linux | `SnapKit-<version>-linux-amd64.deb` | Debian, Ubuntu e distribuições baseadas neles. |
+| Linux | `SnapKit-<version>-linux-x86_64.tar.gz` | Outras distribuições x86_64 ou uso sem instalação. |
+
+Antes de começar, confira os [requisitos do sistema](/pt/docs/reference/requirements-and-limits).
+
+## Windows
+
+### Usar o instalador
+
+1. Baixe `SnapKit-<version>-setup.exe` na [página de Releases](https://github.com/MichelGSS/snapkit/releases).
+2. Abra o arquivo.
+3. Se o Windows mostrar **O Windows protegeu o computador**, selecione **Mais informações** e depois **Executar assim mesmo**.
+
+   Essa mensagem aparece porque o instalador ainda não tem assinatura digital. Você pode conferir o arquivo `SHA256SUMS.txt` ou [compilar a partir do código-fonte](/pt/docs/how-to/build-from-source).
+
+4. Escolha o idioma do instalador e siga as etapas. Para adicionar um ícone à área de trabalho, selecione **Criar um atalho na área de trabalho**.
+5. Na última página, mantenha **Iniciar o SnapKit** selecionado e selecione **Concluir**.
+
+O SnapKit é instalado em `%LOCALAPPDATA%\Programs\SnapKit`, apenas para a sua conta de usuário.
+
+### Usar o zip portátil
+
+1. Baixe `SnapKit-<version>-windows-x64.zip`.
+2. Clique com o botão direito no arquivo, selecione **Extrair Tudo** e escolha uma pasta.
+3. Abra a pasta `SnapKit` e execute `snapkit.exe`.
+
+Mantenha as pastas `tesseract`, `ocr-neural`, `onnxruntime` e `ffmpeg` e os arquivos `.dll` ao lado de `snapkit.exe`.
+
+## macOS
+
+O mesmo aplicativo funciona em Macs com Apple silicon e Intel.
+
+1. Baixe `SnapKit-<version>-macos.dmg`.
+2. Abra o arquivo e arraste `SnapKit.app` para **Aplicativos**.
+3. Abra o SnapKit.
+4. Se o macOS bloquear o aplicativo, abra **Ajustes do Sistema** > **Privacidade e Segurança** e selecione **Abrir Mesmo Assim**.
+
+   Isso acontece porque o aplicativo ainda não é autenticado pela Apple.
+
+5. Quando o macOS pedir, permita a **Gravação de Tela**.
+
+O SnapKit usa estas permissões. O macOS pede as três últimas na primeira vez que um recurso precisa delas:
+
+| Permissão | Necessária para |
+|---|---|
+| **Gravação de Tela** | Todas as capturas e gravações |
+| **Acessibilidade** | Captura com rolagem |
+| **Monitoramento de Entrada** | Contar **Enter** como um passo na captura passo a passo e interromper uma captura com rolagem com **Esc** |
+| **Microfone** | Gravar a sua voz |
+
+Para alterá-las depois, abra **Ajustes do Sistema** > **Privacidade e Segurança**.
+
+O reconhecimento de texto usa o framework Vision, que faz parte do macOS, então não há mais nada para instalar.
+
+## Linux (x86_64)
+
+### Debian e Ubuntu
+
+Na pasta do arquivo baixado, execute:
+
+```bash
+sudo apt install ./SnapKit-<version>-linux-amd64.deb
+```
+
+### Outras distribuições
+
+Extraia o arquivo e execute o SnapKit:
+
+```bash
+tar -xzf SnapKit-<version>-linux-x86_64.tar.gz
+cd SnapKit-<version>-linux-x86_64
+./snapkit
+```
+
+Para adicionar o SnapKit ao menu de aplicativos, execute `./install-desktop.sh` na pasta extraída.
+
+### Pacotes opcionais
+
+Alguns recursos usam programas da sua distribuição:
+
+| Recurso | Pacotes no Debian e no Ubuntu |
+|---|---|
+| Gravação de vídeo | `ffmpeg` |
+| Reconhecimento de texto | `tesseract-ocr`, `tesseract-ocr-eng`, `tesseract-ocr-por` |
+| Captura com rolagem | `xdotool` |
+
+## Atualizar o SnapKit
+
+1. Abra **Preferências**.
+2. Selecione **Verificar atualização**.
+3. Se houver uma versão nova, selecione **Atualizar agora** ou **Abrir a página de download**.
+
+O botão **Atualizar agora** aparece quando o SnapKit foi instalado com o instalador do Windows. O SnapKit baixa o novo instalador, verifica o arquivo, instala e abre de novo. No macOS, no Linux e com o zip portátil, é você quem baixa o novo pacote.
+
+Para ser avisado sobre versões novas, ative **Verificar automaticamente (uma vez por dia)**.
+
+Para atualizar manualmente:
+
+- **Instalador do Windows:** baixe o novo `setup.exe` e execute-o. Se o SnapKit estiver em execução na bandeja, o instalador o fecha primeiro.
+- **Zip do Windows ou arquivo do Linux:** saia do SnapKit e extraia o novo pacote sobre a pasta antiga ou em uma nova.
+- **macOS:** saia do SnapKit e arraste o novo `SnapKit.app` para **Aplicativos**. O macOS pode pedir as permissões novamente.
+- **Debian e Ubuntu:** instale o novo `.deb` da mesma forma que o primeiro.
+
+A atualização mantém suas preferências, seus estilos e sua biblioteca.
+
+## Desinstalar o SnapKit
+
+### Remover do Windows
+
+1. Abra **Configurações** > **Aplicativos** > **Aplicativos instalados**.
+2. Encontre o **SnapKit**, selecione **Mais opções** (**…**) e depois **Desinstalar**.
+
+Se você usa o zip portátil, desative **Iniciar com o Windows (na bandeja)** em **Preferências**, saia do SnapKit e apague a pasta dele.
+
+### Remover do macOS
+
+1. Em **Preferências**, desative **Abrir ao iniciar sessão (na barra de menus)**.
+2. Saia do SnapKit.
+3. Mova `SnapKit.app` de **Aplicativos** para o Lixo.
+
+### Remover do Linux
+
+Desative **Iniciar com o sistema (na bandeja)** em **Preferências** e saia do SnapKit. Depois, execute `sudo apt remove snapkit` ou apague a pasta extraída.
+
+### Remover seus dados
+
+A desinstalação não apaga suas capturas, gravações nem preferências. Para removê-las também, consulte [Remover tudo](/pt/docs/reference/files-and-folders#remover-tudo).
+
+## Relacionados
+
+- [Personalizar o SnapKit](/pt/docs/how-to/customize)
+- [Compilar o SnapKit a partir do código-fonte](/pt/docs/how-to/build-from-source)

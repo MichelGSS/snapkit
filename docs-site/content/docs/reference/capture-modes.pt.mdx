@@ -1,0 +1,62 @@
+---
+title: "Modos de captura"
+description: "Compare os oito modos de captura: o que cada um captura, como você seleciona a área, onde o resultado abre e quais limites se aplicam."
+---
+
+Todos os botões de captura ficam no lado esquerdo da barra superior do SnapKit. Quando a janela é estreita, a barra se divide em mais linhas.
+
+| Botão | O que ele captura | Seleção | Onde o resultado abre |
+|---|---|---|---|
+| **Região** | Uma área que você arrasta ou a janela que você seleciona | Sobreposição ao vivo em todos os monitores | Anotação rápida, ou o editor se a anotação rápida estiver desativada ou houver um atraso definido |
+| **Tela cheia** | O monitor em que o ponteiro está | Nenhuma | Editor |
+| **Todas as telas** | Todos os monitores em uma única imagem. Aparece apenas com dois ou mais monitores. | Nenhuma | Editor |
+| **Rolagem** | Uma área que rola, do início ao fim, com rolagem automática | Janela ou área arrastada | Editor |
+| **Panorâmica** | Uma área que você mesmo rola, em qualquer direção | Janela ou área arrastada | Editor |
+| **Vídeo** | Uma área gravada como MP4 com som | Janela ou área arrastada | Editor de vídeo |
+| **GIF** | Uma área gravada diretamente em um GIF animado, sem som | Janela ou área arrastada | Editor, mostrando o primeiro quadro. O GIF fica na biblioteca. |
+| **Passo a passo** | Uma foto da área a cada clique e a cada **Enter** | Janela ou área arrastada | Editor, como um único guia empilhado |
+
+## Sobreposição de seleção
+
+Quando um modo precisa de uma seleção, o SnapKit mostra uma sobreposição transparente em todos os monitores. No Windows e no macOS, a tela continua ao vivo por baixo. No Linux, você seleciona sobre uma foto da área de trabalho.
+
+| Elemento | Descrição |
+|---|---|
+| Contorno da janela | A janela sob o ponteiro, com o tamanho em pixels. Selecione-a para capturar a janela inteira. |
+| Lupa | Uma visão ampliada dos pixels ao redor do ponteiro, para bordas precisas. |
+| Setas de rolagem | No modo **Região**, sobre janelas maiores que cerca de 180 × 140 pontos: captura com rolagem vertical, horizontal e nos dois sentidos. |
+| Indicador de tamanho | O tamanho da seleção atual, em pixels. |
+| Barra de confirmação | Para uma região ajustável: **Capturar (Enter)**, **Refazer** e um ícone para fechar. |
+
+### Região ajustável
+
+Nos modos **Rolagem**, **Panorâmica**, **Vídeo**, **GIF** e **Passo a passo**, e no modo **Região** com um atraso ou com a anotação rápida desativada, uma área arrastada não é capturada na hora:
+
+- Arraste o meio da área para movê-la.
+- Arraste uma das oito alças para redimensioná-la.
+- Pressione as setas do teclado para movê-la 1 pixel por vez, ou 10 pixels com **Shift**.
+- Confirme com **Enter**, **Ctrl+C**, um clique duplo dentro da área ou **Capturar (Enter)**.
+- Selecione **Refazer** para desenhar a área de novo ou pressione **Esc** para cancelar.
+
+## Menu Opções
+
+| Opção | Valores | Padrão |
+|---|---|---|
+| **Esperar antes de capturar** | **Sem atraso**, **Atraso 3 s**, **Atraso 5 s**, **Atraso 10 s** | Sem atraso |
+| **Incluir o cursor do mouse** | Ativada ou desativada | Desativada |
+
+O botão **Opções** mostra as opções ativas, por exemplo **Opções: Atraso 5 s, com cursor**.
+
+## Limites
+
+| Modo | Limite |
+|---|---|
+| Rolagem | 32.000 pixels na direção da rolagem ou 300 passos de rolagem |
+| Passo a passo | 40 passos por sessão |
+| Região | No mínimo 4 × 4 pixels. Seleções menores são canceladas. |
+| Vídeo e GIF | No mínimo 16 × 16 pixels |
+
+## Relacionados
+
+- [Capturar uma região, uma janela ou a tela inteira](/pt/docs/how-to/capture-region-window-screen)
+- [Como funciona a sobreposição de captura](/pt/docs/explanation/capture-overlay)

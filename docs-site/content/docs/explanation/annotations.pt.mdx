@@ -1,0 +1,54 @@
+---
+title: "Como funcionam as anotações"
+description: "Entenda por que as anotações continuam editáveis ao reabrir uma captura, quando viram parte da imagem e por que a biblioteca guarda o original."
+---
+
+## Anotações são objetos, não tinta
+
+Quando você desenha uma seta no SnapKit, ela não é pintada na imagem na hora. O SnapKit mantém uma lista de objetos (cada seta, retângulo, texto, marcador e desfoque) e redesenha a imagem a partir da captura original sempre que algo muda.
+
+É isso que torna estas coisas possíveis:
+
+- **Alterar qualquer coisa depois.** Selecione uma seta que você desenhou dez passos atrás e mude a cor dela, ou corrija um erro de digitação em um balão.
+- **Desfazer com segurança.** Desfazer volta a uma versão anterior da lista inteira, então desfazer um movimento ou uma mudança de cor é tão confiável quanto desfazer uma seta nova.
+- **Apagar sem estragar.** A **Borracha** restaura os pixels da captura original, então nunca deixa um buraco branco.
+- **Compartilhar uma imagem plana.** Copiar ou salvar desenha todas as anotações nos pixels de uma imagem comum. Uma cobertura sólida, como uma tarja, substitui o que está embaixo dela, então a imagem copiada ou salva não contém o original.
+
+## Quando as anotações passam a fazer parte da imagem
+
+A lista de objetos está ligada ao sistema de coordenadas da imagem. Algumas mudanças substituem a imagem inteira por uma nova:
+
+- **Recortar** e **Cortar faixa**
+- Girar, espelhar e redimensionar
+- A borda, a sombra e o plano de fundo
+
+Depois de uma delas, as anotações anteriores fazem parte da nova imagem e não podem mais ser selecionadas. Por isso, este guia recomenda recortar e redimensionar primeiro e anotar depois.
+
+## O que a biblioteca guarda
+
+A biblioteca guarda a imagem final como um arquivo PNG, a mesma imagem que você obtém com **Copiar** ou **Salvar…**. Qualquer aplicativo consegue abri-la.
+
+Quando você anota ou edita uma captura, a biblioteca também mantém dois arquivos ao lado desse PNG: a imagem original (`.base.png`) e a lista de objetos (`.snap.json`). É assim que as anotações continuam editáveis: quando você reabre a captura, o SnapKit coloca os objetos de volta sobre o original. As anotações que já faziam parte da imagem, por exemplo porque você a recortou depois, continuam assim. O histórico de desfazer não é guardado.
+
+Se um dos arquivos faltar ou não puder ser lido, o SnapKit abre o PNG final. Você pode adicionar novas anotações a ele, mas as antigas fazem parte da imagem.
+
+Esse detalhe é importante para dados privados. O arquivo `.base.png` mostra tudo o que você cobriu, cortou ou recortou. A imagem que você copia, salva ou exporta é plana e contém apenas o que você vê no editor. Compartilhe essa imagem, não a pasta da biblioteca. Consulte [Arquivos e pastas](/pt/docs/reference/files-and-folders#biblioteca-de-capturas).
+
+Enquanto uma captura está aberta no editor, o SnapKit salva a imagem de volta na biblioteca automaticamente quando você para de editar por um instante. Assim, a biblioteca sempre tem a versão mais recente.
+
+## Por que o desfoque não é uma forma segura de ocultar texto
+
+Desfocar e pixelizar não removem a informação: calculam a média dela. O resultado ainda depende do texto original e, em conteúdos curtos ou previsíveis, como um código ou um número de cartão, alguém pode comparar palpites com ele. Uma tarja sólida não tem essa ligação com o que cobre.
+
+É por isso que o **Ocultar dados** usa tarjas sólidas e opacas, e que este guia recomenda desfocar e pixelizar apenas o que não é segredo. Consulte [Ocultar senhas e dados pessoais](/pt/docs/how-to/hide-sensitive-data).
+
+## A anotação rápida usa o mesmo modelo
+
+A anotação rápida é o mesmo editor, desenhado sobre a tela, no lugar da captura. Por isso, você pode pressionar **Ctrl+E** a qualquer momento e continuar no editor completo com todas as anotações ainda editáveis.
+
+Quando você move ou redimensiona uma anotação rápida, o SnapKit faz uma nova captura da nova área e desloca a lista de objetos de acordo, então suas anotações continuam editáveis.
+
+## Relacionados
+
+- [Alterar ou remover uma anotação](/pt/docs/how-to/change-annotations)
+- [Ferramentas e opções do editor](/pt/docs/reference/editor-tools)

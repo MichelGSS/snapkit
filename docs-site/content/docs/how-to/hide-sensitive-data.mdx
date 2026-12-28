@@ -1,0 +1,98 @@
+---
+title: "Hide passwords and personal data"
+description: "Cover secrets with Auto-redact or a solid box, play down low-risk details with blur, and cut private content out of a screenshot before you share it."
+---
+
+Screenshots often show more than you meant to share: email addresses, customer names, tokens, internal URLs. Hide them in the editor before you copy or save the image.
+
+Choose the method that fits the content:
+
+| Method | Result | Use it for |
+|---|---|---|
+| [Auto-redact](#redact-automatically) | Solid bars over the sensitive data SnapKit finds | A first pass over any screenshot |
+| [Filled rectangle](#cover-an-area-by-hand) | A solid shape over an area you choose | Passwords, keys, names, and anything Auto-redact missed |
+| [Blur or Pixelate](#blur-or-pixelate-low-risk-content) | Text that's hard to read | Content you want to play down, not secrets |
+| [Cut out](#remove-a-strip-with-private-content) | The strip is removed from the image | Whole rows, columns, or blocks |
+
+## Redact automatically
+
+Auto-redact reads the image with text recognition on your computer. It covers email addresses, API keys and tokens, passwords that follow a label, card numbers, CPF and CNPJ numbers, phone numbers, and IP addresses.
+
+1. Open the capture in the editor.
+2. Select **Auto-redact** in the top bar.
+
+   SnapKit places a solid black bar over each item it finds. The status bar shows how many items it covered.
+
+3. Compare the bars with the image, line by line.
+4. Cover anything that was missed, as described in the next section.
+
+Each bar is an object, so you can move, resize, or delete it like any other annotation. To remove all the bars at once, press **Ctrl+Z** right after you run Auto-redact.
+
+<Callout type="warn">
+Text recognition can miss small, stylized, or low-contrast text. Auto-redact also doesn't look for people's names, street addresses, or internal URLs. Always review the image yourself before you share it.
+</Callout>
+
+## Cover an area by hand
+
+A filled rectangle replaces the area with a solid color, so nothing of the original shows in the copied or saved image.
+
+1. In the editor, select **Rectangle**.
+2. Select **Fill** in the options bar.
+3. Select one of the color swatches.
+
+   Swatches are fully opaque. A color you make yourself in **Other color** can be partly transparent and let the content show through.
+
+4. If **Corners** is above 0, set it to 0 so the corners are covered too.
+5. Drag over the information you want to hide.
+
+If you're in quick annotation, press **Ctrl+E** first to continue in the editor. The quick annotation toolbar doesn't have **Fill** or **Auto-redact**.
+
+<Callout type="warn">
+Don't use the **Eraser** over a cover. The eraser brings back the original pixels, including the ones you hid.
+</Callout>
+
+## Blur or pixelate low-risk content
+
+**Blur** and **Pixelate** make text hard to read without drawing attention to it. The effect gets stronger as the area gets larger.
+
+<MediaFrame
+  src="/media/hide-sensitive-data.gif"
+  alt="Animated demo: blurring an email and a phone number, and pixelating other fields in a sample form."
+  caption="Blur and Pixelate reduce the visual weight of an area. The data shown is fictional."
+  badge="GIF"
+/>
+
+1. In the editor or the quick annotation toolbar, select **Pixelate** or **Blur**.
+2. Drag over the content you want to play down.
+
+<MediaFrame
+  src="/media/editor-hide-data.png"
+  alt="SnapKit editor with a blurred email and phone number, and other fields pixelated."
+  caption="Blurred and pixelated areas in the editor, each one still editable."
+/>
+
+<Callout type="warn">
+Don't use **Blur** or **Pixelate** for passwords, keys, or personal data. Blurred or pixelated text can sometimes be reconstructed. Use a solid cover instead.
+</Callout>
+
+## Remove a strip with private content
+
+If a whole row of a table or a block of a page shouldn't appear at all, remove it.
+
+1. In the editor, select **Cut out** in the **Image** group.
+2. Drag down over the rows to remove a horizontal strip, or drag sideways to remove a vertical one.
+
+SnapKit removes the strip and joins the two remaining parts.
+
+## Before you share the image
+
+- Check the whole image, including thumbnails, tab titles, notification badges, and the taskbar. Use [Crop](/en/docs/how-to/crop-resize-frame#crop) to remove areas you don't need.
+- Share the image you copied, saved, or exported. It's flat and contains only what you see in the editor.
+- Don't share the library folder itself. For each capture you edit, `Pictures/SnapKit` also holds a `.base.png` file with the original content, without any cover, cut, or crop. It lets you keep editing the capture later. See [Files and folders](/en/docs/reference/files-and-folders#capture-library).
+
+## Related
+
+- [Crop, resize, rotate, and frame an image](/en/docs/how-to/crop-resize-frame)
+- [Editor tools and options](/en/docs/reference/editor-tools)
+- [How annotations work](/en/docs/explanation/annotations)
+- [Why SnapKit is 100% local](/en/docs/explanation/local-first)

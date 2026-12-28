@@ -1,0 +1,15 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "snapkit-docs",
+  "compatibility_date": "2026-11-25",
+  "assets": {
+    "directory": "./out",
+    "not_found_handling": "404-page"
+  },
+  "routes": [
+    {
+      "pattern": "docs.snapkitapp.xyz",
+      "custom_domain": true
+    }
+  ]
+}

@@ -1,0 +1,65 @@
+---
+title: "Requisitos do sistema e limites"
+description: "Confira sistemas compatíveis, tamanho dos downloads, uso de memória, limites de captura e exportação e limitações conhecidas antes de instalar."
+---
+
+## Requisitos
+
+| Sistema | Versão | Processador |
+|---|---|---|
+| Windows | Windows 10 versão 2004 (build 19041) ou posterior, ou Windows 11 | 64 bits (x86_64). AVX2 não é necessário. |
+| macOS | macOS 12 Monterey ou posterior | Apple silicon ou Intel |
+| Linux | Um ambiente gráfico com GTK 3 e AppIndicator, em X11 ou Wayland | 64 bits (x86_64) |
+
+| Item | Requisito |
+|---|---|
+| Gráficos | OpenGL, necessário para a sobreposição transparente de captura |
+| Espaço em disco | Cerca de 200 MB no Windows, mais suas capturas e gravações |
+| Permissões | Uma conta de usuário comum. No macOS, consulte também as [permissões que o SnapKit pede](/pt/docs/how-to/install#macos). |
+| Outros programas | Nenhum no Windows e no macOS. No Linux, consulte os [pacotes opcionais](/pt/docs/how-to/install#pacotes-opcionais). |
+| Rede | Nenhuma. O SnapKit funciona totalmente offline. Ele só se conecta ao GitHub para verificar atualizações, quando você pede. |
+
+## Tamanho e uso de recursos
+
+| Item | Valor típico |
+|---|---|
+| Download do instalador para Windows | Cerca de 75 MB |
+| Download do zip portátil para Windows | Cerca de 97 MB |
+| Download da imagem de disco para macOS | Cerca de 84 MB |
+| Download do `.deb` para Linux | Cerca de 11 MB |
+| Download do `.tar.gz` para Linux | Cerca de 15 MB |
+| `snapkit.exe` | Cerca de 28 MB |
+| Memória em repouso na bandeja | Cerca de 100 MB |
+| Serviços em segundo plano | Nenhum. O SnapKit só funciona enquanto o próprio processo está aberto. |
+
+No Windows, a maior parte do tamanho instalado vem dos programas incluídos: FFmpeg (cerca de 110 MB), Tesseract (cerca de 29 MB), ONNX Runtime (cerca de 17 MB) e os modelos neurais de OCR (cerca de 13 MB).
+
+## Limites de captura
+
+| Recurso | Limite |
+|---|---|
+| Região | No mínimo 4 × 4 pixels |
+| Captura com rolagem | 32.000 pixels na direção da rolagem ou 300 passos de rolagem |
+| Captura passo a passo | 40 passos por sessão |
+| Redimensionamento de imagem | Até 20.000 pixels por lado |
+| Formatos de exportação | PNG, JPEG (até 65.500 pixels por lado), WebP (até 16.383 pixels por lado), BMP e PDF com uma ou mais páginas |
+| Fixar na tela | Zoom de 25% a 400%, opacidade de 20% a 100%, várias capturas fixadas ao mesmo tempo |
+| Idiomas do reconhecimento de texto | Inglês e português, além de espanhol no macOS. O motor para letra manuscrita lê o alfabeto latino. |
+| Vídeo | MP4 com vídeo H.264 a 15, 24, 30 ou 60 quadros por segundo e áudio AAC estéreo a 48 kHz. Velocidade de 0,5× a 2,0×. |
+| GIF | 8, 12, 15, 24 ou 30 quadros por segundo. Até 320, 480, 720 ou 960 pixels de largura, ou a largura original. |
+
+## Limitações conhecidas
+
+- A captura com rolagem precisa que o conteúdo fique parado entre uma foto e outra. Vídeos e animações na página podem interrompê-la.
+- Quando uma captura abrange monitores de alturas diferentes, o espaço vazio sai em preto.
+- A gravação de vídeo não tem suporte a sobreposição de webcam.
+- O corte mantém um único trecho, de um tempo inicial a um final.
+- No macOS, uma gravação abrange um monitor. Gravar o som do sistema exige o macOS 14.6 ou posterior.
+- O **Ocultar dados** depende do reconhecimento de texto e pode deixar passar dados sensíveis. Revise toda imagem antes de compartilhá-la.
+- Em sessões remotas ou máquinas virtuais sem OpenGL, o SnapKit pode não abrir.
+- Pela Área de Trabalho Remota, o entorno da seleção pode aparecer preto em vez da tela escurecida. A captura em si não é afetada.
+
+## Relacionados
+
+- [Instalar, atualizar ou desinstalar o SnapKit](/pt/docs/how-to/install)
+- [Solucionar problemas comuns](/pt/docs/how-to/troubleshoot)

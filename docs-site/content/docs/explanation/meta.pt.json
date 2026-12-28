@@ -1,0 +1,12 @@
+{
+  "title": "Explicação",
+  "icon": "Lightbulb",
+  "pages": [
+    "local-first",
+    "annotations",
+    "scrolling-capture",
+    "text-recognition",
+    "video-recording",
+    "capture-overlay"
+  ]
+}

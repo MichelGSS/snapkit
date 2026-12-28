@@ -1,0 +1,49 @@
+---
+title: "Opções de linha de comando"
+description: "Consulte as opções que iniciam uma captura, fazem um autoteste ou encerram o SnapKit por script e as variáveis de ambiente que ele lê."
+---
+
+O SnapKit aceita algumas opções, úteis para atalhos, scripts e testes. O programa é `snapkit.exe` no Windows e `snapkit` no macOS e no Linux.
+
+| Opção | O que ela faz |
+|---|---|
+| *(nenhuma)* | Abre a janela do SnapKit. |
+| `--minimized` | Inicia oculto na bandeja do sistema, ou na barra de menus no macOS. O SnapKit usa essa opção quando inicia junto com a sessão. |
+| `--select` | Abre diretamente em uma captura de região. |
+| `--test-capture <file.png>` | Captura o monitor sob o ponteiro, com o ponteiro incluído, salva em `<file.png>` e encerra sem abrir uma janela. O código de saída é `0` em caso de sucesso e `1` em caso de erro. |
+| `--self-check` | Mostra a versão, o FFmpeg e o codificador H.264 em uso e os motores de OCR disponíveis e, em seguida, encerra. |
+| `--quit` | Pede que a cópia do SnapKit em execução seja encerrada. |
+
+Apenas um SnapKit é executado por vez. Iniciá-lo de novo afeta a cópia que já está em execução:
+
+- Sem opções, a janela dela é aberta.
+- Com `--select`, ela inicia uma captura de região.
+- Com `--minimized`, nada acontece.
+
+Cópias com [pastas de preferências](/pt/docs/reference/files-and-folders) diferentes contam como cópias diferentes.
+
+## Exemplos
+
+Iniciar uma captura de região a partir de um atalho na área de trabalho ou de um lançador:
+
+```powershell
+& "$env:LOCALAPPDATA\Programs\SnapKit\snapkit.exe" --select
+```
+
+Verificar se a captura de tela funciona em um computador, por exemplo depois de atualizar um driver:
+
+```powershell
+& "$env:LOCALAPPDATA\Programs\SnapKit\snapkit.exe" --test-capture "$env:TEMP\snapkit-test.png"
+```
+
+## Variáveis de ambiente
+
+| Variável | Efeito |
+|---|---|
+| `SNAPKIT_DEBUG_VISIBLE` | Quando definida, as janelas do próprio SnapKit não são excluídas das capturas de tela. Usada para fotografar a sobreposição de captura durante o desenvolvimento. |
+| `SNAPKIT_FFMPEG_DIR` | Uma pasta em que o SnapKit procura o FFmpeg. |
+| `CI` | Quando definida, os testes que precisam da tela real, dos motores de OCR ou do FFmpeg são ignorados. Afeta apenas `cargo test`. |
+
+## Relacionados
+
+- [Compilar o SnapKit a partir do código-fonte](/pt/docs/how-to/build-from-source)

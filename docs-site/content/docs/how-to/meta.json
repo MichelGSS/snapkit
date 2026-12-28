@@ -1,0 +1,32 @@
+{
+  "title": "How-to guides",
+  "icon": "Wrench",
+  "pages": [
+    "---Get started---",
+    "install",
+    "customize",
+    "---Capture---",
+    "capture-region-window-screen",
+    "capture-scrolling",
+    "capture-panoramic",
+    "capture-with-delay",
+    "---Annotate and edit---",
+    "quick-annotation",
+    "arrows-shapes-text",
+    "number-steps",
+    "hide-sensitive-data",
+    "highlight-and-magnify",
+    "change-annotations",
+    "crop-resize-frame",
+    "styles",
+    "---Text, video, and output---",
+    "extract-text",
+    "record-video-gif",
+    "trim-and-convert",
+    "copy-and-save",
+    "library",
+    "---Help---",
+    "troubleshoot",
+    "build-from-source"
+  ]
+}

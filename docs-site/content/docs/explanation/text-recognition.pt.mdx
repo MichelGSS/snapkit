@@ -1,0 +1,52 @@
+---
+title: "Como funciona o reconhecimento de texto"
+description: "Saiba qual motor de OCR lê suas capturas, como recuos e quebras de linha são preservados e quando o motor para letra manuscrita é a melhor escolha."
+---
+
+O SnapKit combina motores de OCR com uma etapa de layout que reconstrói a forma do texto. Tudo roda no seu computador.
+
+## Os motores
+
+No Windows e no Linux, o SnapKit usa dois motores:
+
+| Motor | Pontos fortes | Pontos fracos | Quando é usado |
+|---|---|---|---|
+| **Tesseract** 5 | Texto da tela, código, arquivos de configuração, letras maiúsculas, pontuação | Letra manuscrita, fontes decorativas, texto sobre fotos | Por padrão |
+| **Motor neural** (modelos PP-OCRv3 no ONNX Runtime) | Letra manuscrita, letras estilizadas, texto sobre fundos carregados | Perde letras maiúsculas e recuos em código | Com **Ler como manuscrito**, ou quando o Tesseract não existe ou falha |
+
+O Tesseract lê inglês e português. Os dois modelos de idioma são carregados juntos, então textos mistos funcionam sem escolher um idioma.
+
+Os pacotes para Windows incluem os dois motores. No Linux, o Tesseract vem da sua distribuição, e o motor neural só fica disponível se os arquivos dele estiverem instalados.
+
+No macOS, o SnapKit usa o framework **Vision** da Apple, que faz parte do sistema. Ele lê inglês, português e espanhol e também reconhece letra manuscrita.
+
+## Preparação da imagem
+
+Antes do reconhecimento, o SnapKit prepara uma cópia da imagem:
+
+- **Fundo claro.** Os motores leem melhor texto escuro sobre fundo claro, então imagens em sua maioria escuras, como um terminal ou um editor com tema escuro, são invertidas.
+- **Ampliação.** O texto da tela é pequeno. Ampliá-lo três vezes ajuda principalmente o Tesseract.
+- **Margem.** Áreas pequenas recebem uma margem na cor do canto, para que os motores não confundam a borda com um traço.
+- **Blocos.** Imagens muito altas, como as capturas com rolagem, são divididas em partes. Os cortes são feitos em linhas de cor uniforme, entre linhas de texto, então nenhuma letra é cortada ao meio.
+
+## Reconstrução do layout
+
+Os motores devolvem palavras e posições, não texto formatado. O SnapKit reconstrói o texto a partir das posições:
+
+- Palavras cujos centros verticais se alinham formam uma linha, mesmo que a linha de base seja um pouco irregular.
+- Recuos e espaços largos são reproduzidos com espaços, com base na largura típica dos caracteres.
+- Um intervalo vertical muito maior que o normal vira uma linha em branco.
+- A pontuação que o OCR separou de uma palavra, como `enabled :`, é unida de novo.
+- Aspas tipográficas viram aspas retas, porque só elas são válidas em código.
+- Palavras com confiança muito baixa, em geral ícones lidos como letras, são descartadas.
+
+É por isso que código e YAML copiados de uma captura de tela costumam manter os recuos e as quebras de linha.
+
+## Por que o motor neural trabalha em duas etapas
+
+O motor neural usa dois modelos. O primeiro marca, pixel por pixel, onde há texto; as manchas marcadas viram um retângulo por linha. O segundo lê cada retângulo, redimensionado para uma altura fixa, e devolve a sequência de caracteres mais provável. As linhas em que ele não tem confiança são descartadas em vez de adivinhadas.
+
+## Relacionados
+
+- [Copiar texto de uma imagem (OCR)](/pt/docs/how-to/extract-text)
+- [Avisos de terceiros](https://github.com/MichelGSS/snapkit/blob/main/THIRD-PARTY-NOTICES.md)

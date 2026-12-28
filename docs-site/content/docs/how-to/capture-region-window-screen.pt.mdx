@@ -1,0 +1,63 @@
+---
+title: "Capturar uma região, uma janela ou a tela inteira"
+description: "Faça uma captura única de uma área, de uma janela, de um monitor ou de todos eles e escolha se o ponteiro do mouse aparece na imagem."
+---
+
+Use estas capturas na maioria dos casos. Elas registram, de uma só vez, o que está na tela naquele momento.
+
+## Capturar uma região
+
+1. Pressione **Alt+Shift+S** em qualquer aplicativo ou selecione **Região** na barra superior do SnapKit.
+2. Arraste de um canto da área até o canto oposto.
+
+   O tamanho da seleção aparece ao lado dela, e uma lupa junto ao ponteiro ajuda a alinhar as bordas pixel por pixel.
+
+3. Solte o botão do mouse.
+
+O que acontece em seguida depende das [Preferências](/pt/docs/reference/preferences):
+
+- Com a anotação rápida ativada (padrão), a captura permanece na tela com uma barra de ferramentas. Anote e pressione **Enter** para copiar. Consulte [Anotar direto na tela com a anotação rápida](/pt/docs/how-to/quick-annotation).
+- Com a anotação rápida desativada, a captura é aberta no editor.
+
+Uma região pode abranger vários monitores. Pressione **Esc** a qualquer momento para cancelar.
+
+<Callout type="tip">
+Para copiar a cor sob o ponteiro, pressione **C** antes de selecionar uma área. O SnapKit copia o código hexadecimal, como `#1E90FF`, e fecha a seleção.
+</Callout>
+
+## Capturar uma janela
+
+1. Pressione **Alt+Shift+S** ou selecione **Região**.
+2. Mova o ponteiro sobre a janela. O SnapKit a contorna e mostra o tamanho dela.
+3. Selecione a janela com um único clique, sem arrastar.
+
+O SnapKit captura a janela inteira, sem a área de trabalho ao redor.
+
+<Callout type="tip">
+Em janelas grandes, setas aparecem sobre a janela contornada. Selecione uma seta para capturar a janela com rolagem automática. Consulte [Capturar uma página longa com rolagem](/pt/docs/how-to/capture-scrolling).
+</Callout>
+
+## Capturar a tela inteira
+
+Selecione **Tela cheia** na barra superior. O SnapKit captura o monitor em que o ponteiro está e abre o resultado no editor.
+
+## Capturar todos os monitores
+
+Se você tiver mais de um monitor, selecione **Todas as telas** na barra superior. O SnapKit captura todos os monitores em uma única imagem.
+
+Quando os monitores têm alturas diferentes, o espaço vazio ao redor dos menores aparece em preto.
+
+## Incluir o ponteiro do mouse
+
+Por padrão, o ponteiro não é incluído. Para incluí-lo:
+
+1. Selecione **Opções** na barra superior.
+2. Selecione **Incluir o cursor do mouse**.
+
+A configuração vale para todas as capturas até você desativá-la. O botão **Opções** exibe **com cursor** enquanto ela estiver ativada.
+
+## Relacionados
+
+- [Capturar menus e dicas de ferramenta com atraso](/pt/docs/how-to/capture-with-delay)
+- [Modos de captura](/pt/docs/reference/capture-modes)
+- [Como funciona a sobreposição de captura](/pt/docs/explanation/capture-overlay)

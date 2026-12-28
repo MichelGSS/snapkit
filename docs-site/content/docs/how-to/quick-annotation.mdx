@@ -1,0 +1,62 @@
+---
+title: "Annotate right on the screen with quick annotation"
+description: "Skip the editor: draw arrows, text, and shapes on a region capture right where it is, then copy or save it with a single key."
+---
+
+Quick annotation keeps a region capture exactly where it was on the screen, with a compact toolbar next to it. You add arrows, labels, or numbered steps and press **Enter**. The editor never opens, so you go from "I need a screenshot" to "pasted" in a few seconds.
+
+Quick annotation is on by default. If region captures open in the editor instead, turn on **After choosing the region, annotate right there (Enter copies)** in [Preferences](/en/docs/how-to/customize#choose-what-happens-after-a-region-capture). It isn't used when a capture delay is set.
+
+<MediaFrame
+  src="/media/quick-annotation.gif"
+  alt="Animated demo: selecting an area, adding an arrow, blurring a sample field, adding a label, and copying with Enter."
+  caption="Annotate directly on top of your screen and press Enter to copy."
+  badge="GIF"
+/>
+
+## Annotate a region capture
+
+1. Press **Alt+Shift+S** and drag over an area.
+
+   The capture stays in place, framed, with a toolbar below it (or above it, when there's no room below).
+
+2. In the toolbar, select a tool: **Select**, **Arrow**, **Rectangle**, **Pen**, **Highlighter**, **Text**, **Step**, **Pixelate**, or **Blur**.
+3. Pick a color and a width in the toolbar.
+4. Draw on the capture.
+5. Finish with one of these actions:
+
+   | Action | Button | Shortcut |
+   |---|---|---|
+   | Copy the image and close | **Copy** | **Enter** or **Ctrl+C** |
+   | Pin the image on top of the screen | **Pin** | **P** |
+   | Save the image to a file | **Save** | **Ctrl+S** |
+   | Continue in the full editor | **Editor** | **Ctrl+E** |
+   | Cancel the capture | The close icon | **Esc** |
+
+Every action except cancel also keeps the capture in the [library](/en/docs/how-to/library). If SnapKit was hidden before you started, **Copy** hides it again.
+
+<Callout type="info">
+While you're typing a text, **Enter** confirms the text and **Esc** cancels it. Press **Enter** again to copy the capture.
+</Callout>
+
+## Move or resize the capture
+
+You can still change the captured area after you start annotating:
+
+- **Move:** drag the border of the capture.
+- **Resize:** drag a corner.
+
+While you drag, the area shows the live screen with your annotations on top. When you release the mouse button, SnapKit takes a new shot of the new area and keeps your annotations editable. Moving takes the annotations along; resizing leaves them on the same spot of the screen.
+
+## Need more tools?
+
+Press **Ctrl+E** to continue in the full editor with everything you've drawn. There you have every tool, styles, zoom, and the **Image** menu.
+
+<Callout type="warn">
+The quick annotation toolbar has no solid cover for secrets. If the capture shows a password, a key, or personal data, press **Ctrl+E** and use **Auto-redact** or a filled rectangle. See [Hide passwords and personal data](/en/docs/how-to/hide-sensitive-data).
+</Callout>
+
+## Related
+
+- [Tutorial: Take, annotate, and share your first screenshot](/en/docs/tutorials/first-screenshot)
+- [Keyboard shortcuts](/en/docs/reference/keyboard-shortcuts#quick-annotation)

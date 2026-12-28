@@ -1,0 +1,75 @@
+---
+title: "Solucionar problemas comuns"
+description: "Resolva avisos do instalador, atalhos que não respondem, janela preta, falta de OCR ou de vídeo, gravações sem som e capturas com rolagem quebradas."
+---
+
+Encontre o que você está vendo e siga as correções na ordem.
+
+## O Windows mostra "O Windows protegeu o computador"
+
+O instalador ainda não tem assinatura digital. Selecione **Mais informações** e depois **Executar assim mesmo**. Se preferir, [compile o SnapKit a partir do código-fonte](/pt/docs/how-to/build-from-source).
+
+## O atalho não inicia uma captura
+
+- Outro aplicativo pode estar usando a mesma combinação. O SnapKit mostra **Atalho … indisponível** na barra de status ao iniciar. Escolha outro atalho em [Preferências](/pt/docs/how-to/customize#alterar-o-atalho-de-captura).
+- Se você saiu do SnapKit, o atalho para de funcionar. Para mantê-lo sempre disponível, ative **Fechar a janela mantém o SnapKit na bandeja** e [inicie o SnapKit ao entrar no sistema](/pt/docs/how-to/customize#iniciar-o-snapkit-ao-entrar-no-sistema).
+- Se você escolheu **PrintScreen** e a Ferramenta de Captura do Windows abre no lugar, desative **Usar a tecla Print Screen para abrir a captura de tela** em **Configurações** > **Acessibilidade** > **Teclado**.
+
+## O SnapKit não abre ou abre com uma janela preta
+
+Se o SnapKit não conseguir iniciar, ele mostra a mensagem **Não foi possível iniciar o SnapKit** com o motivo e a grava no arquivo `error.log`, na [pasta de preferências](/pt/docs/reference/files-and-folders). Inclua esse arquivo ao [relatar um bug](https://github.com/MichelGSS/snapkit/issues/new/choose).
+
+O SnapKit desenha a janela com OpenGL, necessário para a sobreposição transparente de captura. Algumas sessões de área de trabalho remota e máquinas virtuais não oferecem OpenGL.
+
+- Atualize o driver de vídeo.
+- Em uma máquina virtual, ative a aceleração 3D.
+- Em uma sessão remota, execute o SnapKit no computador local.
+
+Se o Windows informar que `MSVCP140.dll` ou `VCRUNTIME140.dll` não foi encontrado, faltam arquivos na pasta do SnapKit. Reinstale o SnapKit, extraia o zip completo novamente ou instale a versão mais recente do [Microsoft Visual C++ Redistributable (x64)](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist).
+
+## O reconhecimento de texto não está disponível
+
+Se **Ler texto** informar que nenhum motor de OCR foi encontrado, o SnapKit não está encontrando o Tesseract.
+
+- **Windows:** faltam as pastas `tesseract` e `ocr-neural` ao lado de `snapkit.exe`. Reinstale o SnapKit ou extraia o zip completo novamente.
+- **Linux:** [instale os pacotes do Tesseract](/pt/docs/how-to/install#pacotes-opcionais).
+
+Se você compilou o SnapKit, execute os scripts em [Compilar o SnapKit a partir do código-fonte](/pt/docs/how-to/build-from-source#adicionar-ocr-e-vídeo).
+
+Se **Ler como manuscrito** informar que o **motor neural** não foi encontrado, falta a pasta `onnxruntime`. A correção é a mesma.
+
+## A gravação de vídeo não está disponível
+
+Se a gravação informar que **o FFmpeg não foi encontrado**, siga a correção do seu sistema:
+
+- **Windows:** falta a pasta `ffmpeg` ao lado de `snapkit.exe`. Reinstale o SnapKit ou extraia o zip completo novamente.
+- **macOS:** arraste `SnapKit.app` da imagem de disco para **Aplicativos** novamente.
+- **Linux:** [instale o pacote `ffmpeg`](/pt/docs/how-to/install#pacotes-opcionais).
+
+## Uma gravação está sem som
+
+- Verifique se **Som do sistema** ou **Microfone** estava selecionado no painel antes de você selecionar **Gravar**.
+- Se uma fonte falhar, o SnapKit grava sem ela e mostra um aviso como **nenhum microfone encontrado**. Verifique o dispositivo nas configurações de som do sistema.
+- No macOS, gravar o som do sistema exige a versão 14.6 ou posterior.
+
+## A captura com rolagem para cedo ou a imagem parece quebrada
+
+- Pause vídeos e animações da página antes de começar.
+- Não mova o mouse durante a captura.
+- Selecione apenas a parte da janela que rola.
+- Use a [captura panorâmica](/pt/docs/how-to/capture-panoramic) e role manualmente.
+- No macOS, permita o SnapKit em **Ajustes do Sistema** > **Privacidade e Segurança** > **Acessibilidade**. No Linux, instale o pacote `xdotool`.
+
+A barra de status do editor mostra por que a captura parou, por exemplo **parou: o conteúdo mudou de um jeito que não deu para costurar**.
+
+## A área capturada sai deslocada em um monitor de alto DPI
+
+As versões anteriores à 0.7.0 podiam deslocar a área quando os monitores usavam escalas diferentes. [Atualize o SnapKit](/pt/docs/how-to/install#atualizar-o-snapkit). Se o problema continuar na versão mais recente, defina a mesma escala em todos os monitores em **Configurações** > **Sistema** > **Tela** e relate o bug com a configuração dos seus monitores.
+
+## As capturas no macOS mostram só o papel de parede
+
+O SnapKit não tem a permissão **Gravação de Tela**. Permita-a em **Ajustes do Sistema** > **Privacidade e Segurança** e abra o SnapKit novamente.
+
+## O problema continua?
+
+[Abra uma issue](https://github.com/MichelGSS/snapkit/issues/new/choose) no GitHub. Descreva o que você estava fazendo, o que esperava e o que aconteceu, e anexe uma captura de tela. De preferência, feita com o SnapKit.

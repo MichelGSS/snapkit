@@ -1,0 +1,160 @@
+---
+title: "Preferências"
+description: "Consulte cada configuração com valores e padrão, as regras dos atalhos globais, os temas disponíveis e os campos do arquivo config.json."
+---
+
+O ícone **Preferências**, na extremidade direita da barra superior, abre a janela **Preferências**. As alterações são salvas na hora em [`config.json`](#configjson). Os atalhos são salvos quando você seleciona **Aplicar atalhos**.
+
+<MediaFrame
+  src="/media/pt-br-themes.png"
+  alt="Janela Preferências do SnapKit em português, com os temas de cores e a opção de idioma."
+  caption="A janela Preferências, com o idioma, os temas e os atalhos."
+/>
+
+<MediaFrame
+  src="/media/themes-showcase.gif"
+  alt="Demonstração animada: alternando ao vivo entre os 9 temas de cores do SnapKit."
+  caption="Os 9 temas de cores atualizam a interface e a barra de título na hora."
+  badge="GIF"
+/>
+
+| Seção | Configuração | Valores | Padrão |
+|---|---|---|---|
+| **Aparência** | **Idioma:** | **English**, **Português** | O idioma do sistema |
+| | **Tema da interface (muda as cores na hora):** | Consulte [Temas da interface](#temas-da-interface) | **Padrão** |
+| **Atalhos** | **Atalho global de captura (região)** | Consulte [Atalho global de captura](#atalho-global-de-captura) | **Alt+Shift+S** |
+| | **Atalhos para outros modos** | Um atalho para cada modo | Desativados |
+| **Captura** | **Depois de escolher a região, anotar ali mesmo (Enter copia)** | Ativada ou desativada | Ativada |
+| **Sistema** | **Fechar a janela mantém o SnapKit na bandeja** | Ativada ou desativada | Ativada |
+| | **Iniciar com o Windows (na bandeja)** | Ativada ou desativada | Desativada |
+| **Atualizações** | **Verificar automaticamente (uma vez por dia)** | Ativada ou desativada | Desativada |
+
+Os nomes das opções de **Sistema** mudam de acordo com o sistema operacional. Consulte [Início junto com o sistema](#início-junto-com-o-sistema).
+
+## Atalho global de captura
+
+Inicia uma captura de região em qualquer aplicativo.
+
+- **Modificadores:** **Ctrl**, **Alt**, **Shift** e **Win**, em qualquer combinação. No macOS: **Control**, **Option**, **Shift** e **Command**.
+- **Teclas:** **A** a **Z**, **0** a **9**, **F1** a **F12** e **PrintScreen** (exceto no macOS).
+- Uma letra ou um dígito precisa de pelo menos um destes: **Ctrl**, **Alt** ou **Win**. Assim, o atalho não bloqueia a digitação normal. As teclas de função e **PrintScreen** podem ser usadas sozinhas.
+
+**Aplicar atalhos** registra a nova combinação. Se o sistema ou outro aplicativo já a usar, o SnapKit mantém o atalho anterior e mostra uma mensagem.
+
+**Atalhos para outros modos** segue as mesmas regras para **Tela cheia**, **Todas as telas**, **Rolagem**, **Panorâmica**, **Passo a passo** e **Vídeo**.
+
+## Início junto com o sistema
+
+| Sistema | Nome da opção | Onde fica guardada |
+|---|---|---|
+| Windows | **Iniciar com o Windows (na bandeja)** | Uma entrada chamada `SnapKit` em `HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run` |
+| macOS | **Abrir ao iniciar sessão (na barra de menus)** | `~/Library/LaunchAgents/io.github.michelgss.snapkit.plist` |
+| Linux | **Iniciar com o sistema (na bandeja)** | `~/.config/autostart/snapkit.desktop` |
+
+Essa configuração não é guardada em `config.json`.
+
+## Atualizações
+
+A seção **Atualizações** mostra a versão instalada.
+
+- **Verificar atualização** consulta a versão mais recente no GitHub. Apenas o nome e a versão do SnapKit são enviados.
+- Quando existe uma versão mais nova, a seção mostra **Versão x.y.z disponível.**, e um botão **Versão x.y.z** aparece na barra superior.
+- **Atualizar agora** baixa o instalador, confere a soma de verificação SHA-256 publicada com o lançamento, instala e abre o SnapKit de novo. Suas preferências, seus estilos e sua biblioteca são mantidos. O botão só aparece quando o SnapKit foi instalado com o instalador do Windows.
+- **Abrir a página de download** aparece no lugar dele no macOS, no Linux e em cópias portáteis.
+- **Novidades** abre as notas de versão.
+- **Verificar automaticamente (uma vez por dia)** faz a mesma verificação em segundo plano, no máximo uma vez por dia. Ela só avisa sobre uma versão nova. Nada é instalado sem um clique seu.
+
+Consulte [Por que o SnapKit é 100% local](/pt/docs/explanation/local-first#atualizações).
+
+## Temas da interface
+
+| Tema | Aparência |
+|---|---|
+| **Padrão** | Grafite escuro com destaque laranja |
+| **Dracula** | Fundo roxo-escuro, destaque lilás |
+| **Nord** | Fundo azul-aço, destaque azul-gelo |
+| **One Dark** | Fundo cinza-escuro, destaque azul |
+| **Monokai** | Fundo preto-esverdeado, destaque rosa |
+| **Gruvbox Escuro** | Fundo cinza-quente, destaque laranja |
+| **Tokyo Noite** | Fundo azul-noite, destaque azul-claro |
+| **Catppuccin Mocha** | Fundo azul-arroxeado, destaque lilás-claro |
+| **Solarized Claro** | O único tema claro: fundo bege, destaque azul |
+
+A cor de destaque é usada nas seleções, nos links, na moldura de captura e nas alças do editor.
+
+## Configurações salvas fora da janela Preferências
+
+O SnapKit também guarda estas escolhas no mesmo arquivo:
+
+| Configuração | Onde alterar | Padrão |
+|---|---|---|
+| Atraso da captura | **Opções** > **Esperar antes de capturar** | Sem atraso |
+| Incluir o ponteiro do mouse | **Opções** > **Incluir o cursor do mouse** | Desativada |
+| Gravar o som do sistema | Painel de vídeo > **Som do sistema** | Ativada |
+| Gravar o microfone | Painel de vídeo > **Microfone** | Desativada |
+| Mostrar o ponteiro nas gravações | Painel de vídeo > **Cursor** | Ativada |
+| Destacar cliques nas gravações | Painel de vídeo > **Cliques** | Desativada |
+| Quadros por segundo | Painel de vídeo | 30 fps |
+| Qualidade | Painel de vídeo | **Alta** |
+| Contagem regressiva | Painel de vídeo | **Contagem 3s** |
+| Estilos | Editor > **Estilos** | Nenhum |
+
+## config.json
+
+O `config.json` é um arquivo JSON simples na [pasta de preferências](/pt/docs/reference/files-and-folders). Você pode copiá-lo para um backup ou para outro computador. Se ele não existir, o SnapKit começa com os padrões. Se ele não puder ser lido, o SnapKit também mantém o arquivo antigo como `config.json.bad`. Campos ausentes assumem os valores padrão.
+
+```json
+{
+  "hotkey": { "ctrl": false, "alt": true, "shift": true, "win": false, "key": "S" },
+  "mode_hotkeys": {
+    "full_screen": null,
+    "all_screens": null,
+    "scrolling": null,
+    "panoramic": null,
+    "steps": null,
+    "video": null
+  },
+  "delay_secs": 0,
+  "include_cursor": false,
+  "close_to_tray": true,
+  "record_system_audio": true,
+  "record_microphone": false,
+  "video_fps": 30,
+  "video_quality": "High",
+  "video_cursor": true,
+  "video_highlight_clicks": false,
+  "video_countdown": 3,
+  "quick_annotate": true,
+  "styles": [],
+  "theme": "Padrão",
+  "language": "pt",
+  "check_updates": false,
+  "last_update_check": 0
+}
+```
+
+| Campo | Tipo | Descrição |
+|---|---|---|
+| `hotkey` | objeto | Os modificadores e o nome da tecla, como descrito em [Atalho global de captura](#atalho-global-de-captura) |
+| `mode_hotkeys` | objeto | Um atalho para cada um dos outros modos, no mesmo formato de `hotkey`, ou `null` quando desativado |
+| `delay_secs` | número | Atraso da captura em segundos: `0`, `3`, `5` ou `10` |
+| `include_cursor` | booleano | Desenhar o ponteiro do mouse nas capturas |
+| `close_to_tray` | booleano | Fechar a janela oculta o SnapKit em vez de encerrá-lo |
+| `record_system_audio` | booleano | Gravar o som do sistema nos vídeos |
+| `record_microphone` | booleano | Gravar o microfone nos vídeos |
+| `video_fps` | número | Quadros por segundo: `15`, `24`, `30` ou `60` |
+| `video_quality` | texto | `Standard`, `High` ou `Ultra` |
+| `video_cursor` | booleano | Mostrar o ponteiro do mouse nas gravações |
+| `video_highlight_clicks` | booleano | Destacar os cliques do mouse nas gravações |
+| `video_countdown` | número | Contagem regressiva antes de uma gravação, em segundos: `0`, `3` ou `5` |
+| `quick_annotate` | booleano | Usar a anotação rápida nas capturas de região |
+| `styles` | lista | Estilos salvos do editor |
+| `theme` | texto | Identificador do tema. Os identificadores são os nomes em português, então a escolha vale nos dois idiomas: `Padrão`, `Dracula`, `Nord`, `One Dark`, `Monokai`, `Gruvbox Escuro`, `Tokyo Noite`, `Catppuccin Mocha`, `Solarized Claro`. |
+| `language` | texto ou `null` | `pt` ou `en`. `null` significa "seguir o idioma do sistema". |
+| `check_updates` | booleano | Verificar se há versão nova uma vez por dia |
+| `last_update_check` | número | Quando a última verificação de atualizações foi feita, em segundos desde 1970 |
+
+## Relacionados
+
+- [Personalizar o SnapKit](/pt/docs/how-to/customize)
+- [Arquivos e pastas](/pt/docs/reference/files-and-folders)

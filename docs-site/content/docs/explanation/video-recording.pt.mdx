@@ -1,0 +1,43 @@
+---
+title: "Como funciona a gravação de vídeo"
+description: "Entenda como imagem e som ficam em sincronia, por que pausar não custa qualidade e como funcionam os cortes e as cores dos GIFs."
+---
+
+O SnapKit grava a imagem com o FFmpeg e cuida do som por conta própria. Os dois são unidos quando você para a gravação.
+
+## Imagem e som, gravados separadamente
+
+Durante uma gravação:
+
+- **O FFmpeg** captura apenas a imagem da área e a codifica em H.264. Ele usa o capturador de tela de cada sistema: GDI no Windows, AVFoundation no macOS e X11 no Linux. A taxa de bits depende da área e da qualidade escolhida: cerca de 8 Mbit/s para 1920 × 1080 em **Alta**.
+- **O SnapKit** grava o som do sistema e o microfone, converte os dois para estéreo em 48 kHz e os mistura em um arquivo WAV.
+
+Quando você para, o FFmpeg copia a imagem sem recodificá-la e adiciona o som em AAC, gerando um único arquivo MP4.
+
+Gravar som e imagem no mesmo processo do FFmpeg faz a captura de tela perder quadros, porque o FFmpeg segura a imagem enquanto espera o áudio. Gravar os dois separadamente mantém a imagem fluida.
+
+## Sincronia entre som e imagem
+
+O Windows não envia nenhum som do sistema enquanto nada está tocando. Se o SnapKit apenas gravasse o que recebe, um minuto de silêncio sumiria do arquivo de áudio, e tudo o que viesse depois ficaria fora de sincronia.
+
+Por isso, a gravação de áudio segue o relógio: a cada momento, o SnapKit grava exatamente a quantidade de amostras que o tempo decorrido exige e preenche com silêncio o que não chegou. A duração do arquivo de áudio sempre corresponde ao tempo real.
+
+Imagem e som param no mesmo instante. O FFmpeg leva alguns décimos de segundo para começar, então o áudio começa um pouco antes; esse trecho a mais no início é descartado quando os dois são unidos. Alinhá-los pelo fim garante uma sincronia precisa.
+
+## Pausa
+
+O FFmpeg não consegue pausar uma captura de tela. Quando você seleciona **Pausar**, o SnapKit fecha a parte atual. **Continuar** inicia uma nova parte. Quando você para a gravação, as partes são unidas sem recodificação, então pausar não custa qualidade.
+
+## Cortes e GIFs
+
+- **Salvar trecho na biblioteca** recodifica o intervalo escolhido, então o corte é exato, quadro a quadro.
+- **Criar GIF** primeiro monta uma paleta com as cores do próprio trecho e depois a usa para codificar o GIF. Uma paleta feita para o vídeo evita as faixas e o pontilhado das paletas genéricas.
+
+## Escala dos monitores
+
+No Windows, o SnapKit declara que reconhece a escala de cada monitor, então o FFmpeg recebe as coordenadas reais em pixels. Sem isso, o Windows informaria coordenadas com escala nos monitores que não estão em 100%, e a área gravada sairia deslocada e borrada.
+
+## Relacionados
+
+- [Gravar a tela como vídeo ou GIF](/pt/docs/how-to/record-video-gif)
+- [Cortar uma gravação e convertê-la em GIF](/pt/docs/how-to/trim-and-convert)

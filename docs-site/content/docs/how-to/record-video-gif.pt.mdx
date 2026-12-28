@@ -1,0 +1,60 @@
+---
+title: "Gravar a tela como vídeo ou GIF"
+description: "Grave uma área da tela com som do sistema e microfone, ou vá direto para um GIF, e ajuste quadros por segundo, qualidade e contagem regressiva."
+---
+
+O SnapKit grava qualquer área da tela como vídeo MP4 com som ou diretamente como GIF animado.
+
+| Modo | Resultado | Som | Use para |
+|---|---|---|---|
+| **Vídeo** | MP4 (H.264 e AAC) | Som do sistema e microfone | Demonstrações narradas, relatos de bug, tutoriais |
+| **GIF** | GIF animado | Nenhum | Animações curtas para pull requests, chats e documentação |
+
+## Gravar um vídeo
+
+1. Selecione **Vídeo** na barra superior do SnapKit.
+2. Selecione uma janela, ou arraste sobre uma área e pressione **Enter** para confirmá-la.
+
+   Um painel aparece ao lado da área, e uma moldura laranja marca o que será gravado.
+
+3. Escolha as fontes de som: **Som do sistema**, **Microfone** ou ambas.
+4. Selecione **Gravar**.
+
+   Uma contagem regressiva de 3 segundos começa. Para pulá-la, selecione **Começar agora**.
+
+5. Use **Pausar** e **Continuar** conforme necessário. O tempo em pausa não entra no vídeo.
+6. Selecione **Parar**.
+
+O SnapKit salva o vídeo na biblioteca e o abre no editor de vídeo, onde você pode cortá-lo, exportá-lo ou convertê-lo em GIF. Consulte [Cortar uma gravação e convertê-la em GIF](/pt/docs/how-to/trim-and-convert).
+
+Para desistir da gravação antes de ela começar, selecione **Cancelar**.
+
+## Gravar um GIF
+
+1. Selecione **GIF** na barra superior.
+2. Selecione uma janela, ou arraste sobre uma área e pressione **Enter** para confirmá-la.
+3. Selecione **Gravar GIF**.
+4. Selecione **Parar** quando terminar.
+
+O SnapKit converte a gravação em um GIF de 12 quadros por segundo, com até 960 pixels de largura, e o salva na biblioteca. O vídeo intermediário não é mantido. Para escolher os quadros por segundo e a largura, grave um vídeo e [converta-o](/pt/docs/how-to/trim-and-convert#converter-em-gif).
+
+## Alterar as configurações de gravação
+
+Antes de selecionar **Gravar**, você também pode alterar estas configurações no painel. O SnapKit lembra das suas escolhas.
+
+- **Quadros por segundo:** 15, 24, 30 ou 60.
+- **Qualidade:** **Normal**, **Alta** ou **Ultra**. Quanto maior a qualidade, maior o arquivo.
+- **Contagem regressiva:** **Sem contagem (0s)**, **Contagem 3s** ou **Contagem 5s**.
+- **Cursor:** inclui o ponteiro do mouse.
+- **Cliques:** destaca cada clique do mouse.
+
+## Dicas para gravações limpas
+
+- **Grave uma área pequena.** Áreas menores geram arquivos menores e são mais fáceis de ler em uma documentação.
+- **Desative as notificações** nas configurações do sistema, para que avisos não apareçam no vídeo.
+- **Teste o microfone** nas configurações de som do sistema antes de uma gravação longa. Se uma fonte de som falhar, o SnapKit continua gravando sem ela e mostra um aviso.
+
+## Relacionados
+
+- [Tutorial: Gravar uma demonstração curta e transformá-la em GIF](/pt/docs/tutorials/demo-video-and-gif)
+- [Como funciona a gravação de vídeo](/pt/docs/explanation/video-recording)

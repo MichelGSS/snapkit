@@ -1,0 +1,43 @@
+---
+title: "Copiar texto de uma imagem (OCR)"
+description: "Transforme mensagens de erro, código ou letra manuscrita em texto que você pode colar, da imagem inteira ou de uma área, sem usar a internet."
+---
+
+O SnapKit reconhece o texto de qualquer captura e o copia para a área de transferência, então você não precisa redigitar mensagens de erro, linhas de log, código ou configurações. O reconhecimento acontece inteiramente no seu computador.
+
+O SnapKit lê inglês e português, preserva recuos e linhas em branco e tem um motor separado para letra manuscrita.
+
+## Copiar todo o texto de uma captura
+
+1. Abra a captura no editor.
+2. Selecione **Ler texto** na barra superior.
+
+Em instantes, o SnapKit copia o texto e abre a janela **Texto extraído**. A barra de status informa quantas linhas ele leu e qual motor usou.
+
+Na janela **Texto extraído**, você pode corrigir o texto e selecionar **Copiar** para copiá-lo novamente.
+
+## Copiar o texto de uma área
+
+1. No editor, selecione **Extrair texto** no grupo **Imagem** da coluna de ferramentas.
+2. Arraste sobre o texto desejado.
+
+O SnapKit lê apenas essa área e copia o texto. A imagem não muda.
+
+## Ler letra manuscrita ou decorativa
+
+Se o resultado for ruim porque o texto é manuscrito, estilizado ou está sobre uma foto, selecione **Ler como manuscrito** na janela **Texto extraído**.
+
+O SnapKit lê a mesma área de novo com o motor neural. Esse motor lida melhor com letra manuscrita e fontes decorativas, mas é pior para código, porque perde letras maiúsculas e recuos.
+
+## Obter resultados melhores
+
+- **Capture com zoom de 100% ou mais.** Texto minúsculo é mais difícil de ler. Aumente o zoom no aplicativo antes de capturar.
+- **Prefira capturas de tela a fotos.** O texto da tela é lido com muito mais precisão do que o texto na foto de uma tela.
+- **Selecione apenas o texto.** Com **Extrair texto**, deixar ícones e botões de fora evita caracteres soltos.
+
+Se aparecer **Nenhum texto encontrado nessa área.**, tente uma área maior ou o motor para letra manuscrita.
+
+## Relacionados
+
+- [Como funciona o reconhecimento de texto](/pt/docs/explanation/text-recognition)
+- [Solucionar problemas comuns](/pt/docs/how-to/troubleshoot#o-reconhecimento-de-texto-não-está-disponível)

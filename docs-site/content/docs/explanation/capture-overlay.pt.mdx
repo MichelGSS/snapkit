@@ -1,0 +1,41 @@
+---
+title: "Como funciona a sobreposição de captura"
+description: "Entenda como o SnapKit permite selecionar uma área com a tela ao vivo sem aparecer nas próprias capturas e por que ele precisa de OpenGL."
+---
+
+Quando você inicia uma captura de região no Windows ou no macOS, o SnapKit não faz uma captura de tela para mostrar uma cópia congelada, como muitas ferramentas fazem. Ele transforma a própria janela em uma camada transparente sobre todos os monitores, e a tela por baixo continua ao vivo.
+
+O Linux é a exceção. Nele, o SnapKit primeiro tira uma foto da área de trabalho, e você seleciona a área sobre essa foto. O restante desta página descreve a sobreposição ao vivo, usando o Windows como exemplo.
+
+## Por que uma sobreposição ao vivo
+
+- **Nada fica congelado.** Efeitos ao passar o mouse, menus e vídeos continuam funcionando enquanto você seleciona.
+- **A captura acontece quando você solta o mouse**, não quando você começou. O que você vê na seleção é o que você obtém.
+- **As janelas são detectadas na hora.** O SnapKit lista as janelas visíveis quando a seleção começa e contorna a que está sob o ponteiro, então você pode capturar uma janela com um clique.
+
+## Como o SnapKit fica fora das próprias capturas
+
+A sobreposição é a própria janela do SnapKit. Para mantê-la fora da imagem, o SnapKit pede ao Windows que exclua essa janela das capturas de tela (`SetWindowDisplayAffinity` com `WDA_EXCLUDEFROMCAPTURE`, disponível desde o Windows 10 versão 2004). Você continua vendo a sobreposição, mas ela é invisível para qualquer captura de tela, inclusive a do próprio SnapKit. No macOS, o SnapKit define a opção equivalente nas janelas dele. Por isso, a captura pode ser feita com a sobreposição ainda na tela, sem atraso.
+
+A mesma técnica oculta os pequenos painéis e as molduras laranja que aparecem durante gravações e capturas com rolagem.
+
+## Os vídeos continuam sendo reproduzidos
+
+Chrome, Edge e Firefox param de desenhar uma página quando outra janela cobre a deles por completo, para economizar energia, e o vídeo parece pausado. Eles não têm como saber que a sobreposição do SnapKit é transparente. Enquanto a sobreposição está ativa, o SnapKit a marca como janela de ferramenta, um tipo de janela que os navegadores não consideram uma cobertura. Isso também mantém a sobreposição fora da barra de tarefas e do Alt+Tab.
+
+## Sem piscar entre os modos
+
+Transformar a janela principal na sobreposição exige redimensioná-la para cobrir todos os monitores e remover a moldura, o que leva alguns quadros. Para não mostrar os estados intermediários, o SnapKit esconde a janela (ela continua ativa, mas o Windows não a desenha) até que ela tenha sido desenhada algumas vezes no tamanho certo. O mesmo acontece na volta, então o editor nunca pisca na tela antes de uma cópia da anotação rápida ocultar o SnapKit novamente.
+
+## Por que OpenGL
+
+Uma janela transparente no Windows precisa de um renderizador com suporte a transparência por pixel. Para isso, o SnapKit usa o egui com o renderizador OpenGL; o renderizador padrão desenha um fundo preto. É por isso que o SnapKit precisa de OpenGL, que algumas sessões remotas e máquinas virtuais não oferecem.
+
+## Coordenadas entre monitores
+
+O SnapKit trabalha com os pixels físicos da área de trabalho virtual, o retângulo que contém todos os monitores. Uma região pode começar em um monitor e terminar em outro. Quando os monitores têm alturas diferentes, as partes da captura que ficam fora de todos eles saem em preto.
+
+## Relacionados
+
+- [Capturar uma região, uma janela ou a tela inteira](/pt/docs/how-to/capture-region-window-screen)
+- [Requisitos do sistema e limites](/pt/docs/reference/requirements-and-limits)
