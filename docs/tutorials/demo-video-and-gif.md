@@ -1,9 +1,9 @@
 # Tutorial: Record a short demo and turn it into a GIF
 
-In this tutorial, you record a short screen video with sound, pause it in the middle, trim the result and turn the best part into an animated GIF. GIFs play everywhere, including in pull requests, chat apps and documentation sites that don't accept video.
+In this tutorial, you record a short screen video with sound, pause it in the middle, trim the result, and turn the best part into an animated GIF. GIFs play everywhere, including in pull requests, chat apps, and documentation sites that don't accept video.
 
 **Time:** about 10 minutes
-**You need:** SnapKit installed with its video component (included in the installer and in the zip). A microphone is optional.
+**You need:** SnapKit installed. On Linux, you also need the [`ffmpeg` package](../how-to/install.md#optional-packages). A microphone is optional.
 
 ## Step 1: Pick the area to record
 
@@ -25,43 +25,50 @@ In the panel:
 
 1. Select **Record**.
 
-   The panel shows the elapsed time.
+   A 3-second countdown starts, and then the panel shows the elapsed time.
 
 2. Do what you want to show. Speak if the microphone is on.
 3. Select **Pause** whenever you need a break, for example to prepare the next part. Paused time isn't included in the video.
 4. Select **Resume** to continue.
 5. Select **Stop** when you're done.
 
-SnapKit saves an MP4 file in your **Videos\SnapKit** folder and opens the **Recording saved** window.
+SnapKit saves the video in its library and opens it in the video editor.
 
 ## Step 4: Watch the recording
 
-In the **Recording saved** window, select **Open** to play the video in your default player.
+Press the **Spacebar**, or select **Play**, to watch the video. Press it again to pause.
 
 ## Step 5: Trim the best part
 
-1. Under **Clip**, set **Start** and **End** to the seconds you want to keep.
-2. Select **Save only this clip**.
+1. On the timeline, drag the playhead to where the best part starts.
+2. Select **Mark in**.
+3. Drag the playhead to where the best part ends.
+4. Select **Mark out**.
+5. Select **Save clip to library**.
 
-SnapKit creates a new video next to the original. The original isn't changed.
+SnapKit saves the clip as a new video, opens it, and keeps the original recording.
 
 ## Step 6: Create a GIF
 
-1. In the same window, choose the **Frames per second** for the GIF. **12** is a good balance between smoothness and file size.
-2. Choose the **Width**. **720 px** works well for documentation; smaller widths make smaller files.
-3. Select **Create GIF**.
+1. Select the **GIF** menu in the options bar above the video.
+2. Under **Frames/s (FPS):**, choose **12 fps**. It's a good balance between smoothness and file size.
+3. Under **Max width:**, choose **720 px**. It works well for documentation. Smaller widths make smaller files.
+4. Select **Create GIF in library**.
 
-SnapKit converts the clip you chose in step 5 into a GIF, next to the video. When it's done, the window shows the file name.
+SnapKit converts the clip and adds the GIF to the top of the library.
 
 ## Step 7: Use the GIF
 
-Select **Show in folder**, then drag the GIF into a pull request, a chat or a document.
+1. If the library isn't open, select **Library** in the top bar.
+2. Drag the GIF from the library into a pull request, a chat, or a document.
+
+If the other app doesn't accept the file, right-click the GIF in the library, select **Show in folder**, and upload it from there.
 
 ## What you learned
 
 - **Video** records an area of the screen as MP4, with system sound and microphone.
-- You can pause and resume; paused time is left out.
-- The **Recording saved** window trims clips and converts them to GIF without changing the original.
+- You can pause and resume. Paused time is left out.
+- The video editor trims recordings and converts them to GIF, and the original stays in the library.
 
 ## Next steps
 

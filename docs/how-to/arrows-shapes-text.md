@@ -1,4 +1,4 @@
-# Point things out with arrows, shapes and text
+# Point things out with arrows, shapes, and text
 
 These tools are in the **Draw** and **Explain** groups of the editor's tool column. When you select a tool, the options bar above the image shows its settings and a one-line hint on how to use it.
 
@@ -6,8 +6,8 @@ These tools are in the **Draw** and **Explain** groups of the editor's tool colu
 
 Before you draw, use the options bar:
 
-- Select one of the color swatches, or select the color button next to them for any other color.
-- Drag the **Thickness** slider to change the line width. For text, callouts, stamps and step markers, the same slider is labeled **Size**.
+- Select one of the color swatches, or select the color button next to them for any other color. To pick a color from the image, press **I** and select a pixel.
+- Drag the **Thickness** slider to change the line width. For text, callouts, stamps, and step markers, the same slider is labeled **Size**.
 
 Changing the color or width while an annotation is selected changes that annotation.
 
@@ -18,12 +18,12 @@ Changing the color or width while an annotation is selected changes that annotat
 
 Options: **Dashed** for a dashed line, **Two heads** for a double-headed arrow.
 
-## Draw a line, rectangle or ellipse
+## Draw a line, rectangle, or ellipse
 
-1. Select **Line**, **Rectangle** or **Ellipse**.
+1. Select **Line**, **Rectangle**, or **Ellipse**.
 2. Drag from one corner to the opposite corner (or from one end of the line to the other).
 
-Options: **Dashed**, and **Fill** for a solid rectangle or ellipse.
+Options: **Dashed** for a dashed outline, **Fill** for a solid rectangle or ellipse, and **Corners** for a rectangle with rounded corners.
 
 ## Draw freehand
 
@@ -45,11 +45,11 @@ A callout is a speech balloon with a tail that points at something.
 2. Drag from the point you want to explain to where the balloon should go.
 3. Type the text and press **Enter**.
 
-Under **Style**, choose **Rounded**, **Square** or **Outline**.
+Under **Style**, choose **Rounded**, **Square**, or **Outline**.
 
 ## Add a stamp
 
-Stamps are ready-made symbols such as a check mark, a cross or a warning sign.
+Stamps are ready-made symbols such as a check mark, a cross, or a warning sign.
 
 1. Select **Stamp**.
 2. Under **Symbol**, choose one of the 16 symbols.

@@ -4,10 +4,12 @@
 
 These work from any app while SnapKit is running, including when it's hidden in the tray.
 
+On macOS, use **Command** instead of **Ctrl** in SnapKit's own windows, and **Option** instead of **Alt**.
+
 | Shortcut | Action |
 |---|---|
 | **Alt+Shift+S** | Start a region capture. You can change it in [Preferences](preferences.md#global-capture-shortcut). |
-| Custom per-mode shortcuts | Optional global shortcuts for **Full screen**, **All screens**, **Scrolling**, **Panoramic**, **Step by step** and **Video**, configured in [Preferences](preferences.md#global-capture-shortcut). |
+| Custom per-mode shortcuts | Optional global shortcuts for **Full screen**, **All screens**, **Scrolling**, **Panoramic**, **Step by step**, and **Video**, configured in [Preferences](preferences.md#global-capture-shortcut). |
 
 ## Selecting an area
 
@@ -17,6 +19,8 @@ These work from any app while SnapKit is running, including when it's hidden in 
 | Click | Capture the window under the pointer |
 | **Enter** or **Ctrl+C** | Confirm an adjusted region |
 | Double-click inside the region | Confirm an adjusted region |
+| Arrow keys | Move an adjusted region 1 pixel |
+| **Shift**+arrow keys | Move an adjusted region 10 pixels |
 | **Esc** | Cancel the capture |
 
 ## Quick annotation
@@ -25,7 +29,7 @@ These work from any app while SnapKit is running, including when it's hidden in 
 |---|---|
 | **Enter** or **Ctrl+C** | Copy the annotated capture and close |
 | **P** | Pin the capture as an always-on-top floating window and close |
-| **Ctrl+S** | Save the capture to a file (PNG, JPEG, WebP, BMP or PDF) |
+| **Ctrl+S** | Save the capture to a file (PNG, JPEG, WebP, PDF, or BMP) |
 | **Ctrl+E** | Continue in the full editor |
 | **I** | Toggle the eyedropper to pick a color from the capture |
 | **Esc** | Cancel the capture |
@@ -39,12 +43,12 @@ When a text is being typed or an annotation is selected, **Enter** and **Esc** a
 | Shortcut | Action |
 |---|---|
 | Drag | Move the pinned capture across any monitor |
-| Mouse wheel | Zoom in or out (`25%–400%`), anchored at the pointer |
-| **Ctrl**+mouse wheel | Adjust window opacity (`20%–100%`) |
-| **0** or **1** | Reset zoom to actual size (`100%`) |
+| Mouse wheel | Zoom in or out (25% to 400%), anchored at the pointer |
+| **Ctrl**+mouse wheel | Adjust window opacity (20% to 100%) |
+| **0** or **1** | Reset zoom to actual size (100%) |
 | **Ctrl+C** | Copy the pinned image to the clipboard |
-| Right-click | Open the context menu (Copy, Zoom, Opacity, Close) |
-| Double-click, middle-click or **Esc** | Close the pinned window |
+| Right-click | Open the menu to copy the image, set the zoom or opacity, or close it |
+| Double-click, middle-click, or **Esc** | Close the pinned window |
 
 ## Editor
 
@@ -52,21 +56,24 @@ When a text is being typed or an annotation is selected, **Enter** and **Esc** a
 
 | Shortcut | Action |
 |---|---|
-| **Ctrl+S** | Save the capture as PNG, JPEG, WebP, BMP or PDF |
+| **Ctrl+C** | Copy the capture |
+| **Ctrl+S** | Save the capture as PNG, JPEG, WebP, PDF, or BMP |
 | **Ctrl+V** | Paste an image from the clipboard as an editable layer |
 | **Ctrl+Z** | Undo |
 | **Ctrl+Y** or **Ctrl+Shift+Z** | Redo |
 | **Ctrl+A** | Select all annotations |
 | **Ctrl+Click** or **Shift+Click** | Add or remove an annotation from the selection |
-| Drag on empty canvas (in **Select**) | Marquee-select multiple annotations |
-| **Delete** or **Backspace** | Delete the selected annotation(s) |
-| **Ctrl+D** | Duplicate the selected annotation(s) |
-| **]** / **[** | Bring forward / send backward one layer |
-| **Shift+]** / **Shift+[** | Bring to front / send to back |
-| **Shift** + drag rotation handle | Snap rotation to 45° increments |
+| Drag on empty canvas (in **Select**) | Select every annotation in the area |
+| **Delete** or **Backspace** | Delete the selected annotations |
+| **Ctrl+D** | Duplicate the selected annotations |
+| **]** | Bring the annotation forward one layer |
+| **[** | Send the annotation backward one layer |
+| **Shift+]** | Bring the annotation to the front |
+| **Shift+[** | Send the annotation to the back |
+| **Shift** + drag rotation handle | Snap the rotation to steps of 45° |
 | **I** | Toggle the eyedropper to pick any pixel's color |
-| Arrow keys | Move the selected annotation(s) 1 pixel |
-| **Shift**+arrow keys | Move the selected annotation(s) 10 pixels |
+| Arrow keys | Move the selected annotations 1 pixel |
+| **Shift**+arrow keys | Move the selected annotations 10 pixels |
 | Double-click a text or callout | Edit its text |
 | **Esc** | Clear the selection or cancel the eyedropper |
 
@@ -89,18 +96,30 @@ When a text is being typed or an annotation is selected, **Enter** and **Esc** a
 | **Ctrl+1** | Show the image at actual size |
 | Mouse wheel or middle button drag | Pan a zoomed image |
 
+## Video editor
+
+| Shortcut | Action |
+|---|---|
+| **Spacebar** | Play or pause |
+| **Left arrow** or **Right arrow** | Move the playhead 0.1 second |
+| **Shift+Left arrow** or **Shift+Right arrow** | Move the playhead 1 second |
+| **[** | Start the clip at the playhead (**Mark in**) |
+| **]** | End the clip at the playhead (**Mark out**) |
+| **Home** | Go to the start of the clip |
+| **End** | Go to the end of the clip |
+
 ## Library
 
 | Shortcut | Action |
 |---|---|
 | **Ctrl+Click** | Toggle a capture in the multi-selection |
 | **Shift+Click** | Select a range of captures |
-| Drag to another app | Drop the selected file(s) directly into Explorer, browsers or chat apps |
-| **Delete** (with the pointer over the library) | Move the selected capture(s) to the Recycle Bin |
+| Drag to another app | Drop the selected files into a file manager, a browser, or a chat app |
+| **Delete** (with the pointer over the library) | Move the selected captures to the Recycle Bin or Trash |
 
 ## Recording and step-by-step capture
 
-Recording and step-by-step capture are controlled with the buttons in their panels (**Esc** cancels before starting). During a step-by-step capture, each **Enter** you press in any app becomes a step.
+You control recording and step-by-step capture with the buttons in their panels. **Esc** cancels them before they start. During a step-by-step capture, **Enter** becomes a step when the pointer or the active window is over the captured area.
 
 ## Scrolling capture
 

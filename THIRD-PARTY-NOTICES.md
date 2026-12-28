@@ -10,7 +10,7 @@ SnapKit's code is distributed under the MIT License (the `LICENSE` file). The di
 | Leptonica | `tesseract\libleptonica-6.dll` | 1.84.1 | BSD-2-Clause | http://www.leptonica.org |
 | Tesseract language data (`eng`, `por`) | `tesseract\tessdata` | tessdata_fast 4.1.0 | Apache-2.0 | https://github.com/tesseract-ocr/tessdata_fast |
 | Tesseract support libraries (libpng, libjpeg, libtiff, zlib, libwebp, OpenJPEG, giflib, libarchive, OpenSSL, xz, zstd, bzip2, lz4 and others) | `tesseract\*.dll` | Those of the build above | Each its own (permissive; see each project's site) | Included in the UB Mannheim build |
-| GCC/MinGW runtime libraries | `tesseract\libgcc_s_seh-1.dll`, `libstdc++-6.dll`, `libwinpthread-1.dll` | — | GPL-3.0 with the GCC Runtime Library Exception; MIT/BSD (winpthreads) | https://www.mingw-w64.org |
+| GCC/MinGW runtime libraries | `tesseract\libgcc_s_seh-1.dll`, `libstdc++-6.dll`, `libwinpthread-1.dll` | Those of the Tesseract build above | GPL-3.0 with the GCC Runtime Library Exception; MIT/BSD (winpthreads) | https://www.mingw-w64.org |
 | PP-OCRv3 models (detection and recognition) | `ocr-neural\det.onnx`, `rec.onnx` | PP-OCRv3 | Apache-2.0 | https://github.com/PaddlePaddle/PaddleOCR, converted by https://github.com/RapidAI/RapidOCR |
 | ONNX Runtime | `onnxruntime\onnxruntime.dll` (Microsoft's official build, unmodified; its license and third-party notices are in the same folder) | 1.31.1 | MIT | https://github.com/microsoft/onnxruntime |
 | Microsoft Visual C++ runtime | `msvcp140.dll`, `msvcp140_1.dll`, `vcruntime140.dll`, `vcruntime140_1.dll` | 14.50 | Microsoft Visual Studio redistributable files (distributed unmodified, app-local) | https://learn.microsoft.com/cpp/windows/redistributing-visual-cpp-files |

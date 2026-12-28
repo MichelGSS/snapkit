@@ -11,4 +11,4 @@
 - [ ] `cargo test` passes.
 - [ ] New user-facing texts use `t!`/`tf!` with Portuguese and English.
 - [ ] The user guide in `docs/` is updated, if users see or do something differently.
-- [ ] No network access was added.
+- [ ] No new network access was added.

@@ -9,7 +9,7 @@ Panoramic capture builds one image while you scroll an area by hand, in any dire
    A small panel appears next to the area.
 
 4. Select **Start**.
-5. Scroll the area slowly with the mouse wheel, the scroll bars or by dragging the content, in any direction. The panel shows the current size of the image.
+5. Scroll the area slowly with the mouse wheel, with the scroll bars, or by dragging the content, in any direction. The panel shows the current size of the image.
 6. Select **Stop** when you've covered everything.
 
 The result opens in the editor.

@@ -1,8 +1,10 @@
 # How text recognition works
 
-SnapKit bundles two OCR engines and a layout step that rebuilds the text's shape. Everything runs on your computer.
+SnapKit combines OCR engines with a layout step that rebuilds the text's shape. Everything runs on your computer.
 
-## Two engines
+## The engines
+
+On Windows and Linux, SnapKit uses two engines:
 
 | Engine | Strengths | Weaknesses | Used |
 |---|---|---|---|
@@ -11,11 +13,15 @@ SnapKit bundles two OCR engines and a layout step that rebuilds the text's shape
 
 Tesseract reads English and Portuguese. Both language models are loaded together, so mixed text works without choosing a language.
 
+The Windows packages include both engines. On Linux, Tesseract comes from your distribution, and the neural engine is available only if its files are installed.
+
+On macOS, SnapKit uses Apple's **Vision** framework, which is part of the system. It reads English, Portuguese, and Spanish, and also handles handwriting.
+
 ## Preparing the image
 
 Before recognition, SnapKit prepares a copy of the image:
 
-- **Light background.** Both engines read dark text on a light background best, so mostly dark images, such as a terminal or a dark-themed editor, are inverted.
+- **Light background.** The engines read dark text on a light background best, so mostly dark images, such as a terminal or a dark-themed editor, are inverted.
 - **Enlarged.** Screen text is small. Scaling it up three times helps Tesseract the most.
 - **Margin.** Small areas get a margin in the corner's color, so the engines don't mistake the edge for a stroke.
 - **Tiles.** Very tall images, such as scrolling captures, are split into chunks. Cuts are made on rows of uniform color, between lines of text, so letters are never cut in half.

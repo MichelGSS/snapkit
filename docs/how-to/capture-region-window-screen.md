@@ -1,4 +1,4 @@
-# Capture a region, a window or the whole screen
+# Capture a region, a window, or the whole screen
 
 Use these captures for most screenshots. They take a single shot of what's on the screen right now.
 

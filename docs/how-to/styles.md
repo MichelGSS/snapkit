@@ -4,7 +4,7 @@ If you use the same annotations again and again, such as a thick red dashed arro
 
 ## Save a style
 
-1. Select a tool and set it up the way you like: color, width, **Dashed**, **Two heads**, shape and so on.
+1. Select a tool and set it up the way you like: color, width, **Dashed**, **Two heads**, shape, and so on.
 2. Select **Styles** in the options bar.
 3. Under **Save the current tool and options**, type a name, for example `Click here arrow`. If you leave the name empty, SnapKit names the style after the tool.
 4. Select **Save**.
@@ -27,5 +27,5 @@ Styles are saved in your preferences, so they're still there after you close Sna
 
 ## Related
 
-- [Point things out with arrows, shapes and text](arrows-shapes-text.md)
+- [Point things out with arrows, shapes, and text](arrows-shapes-text.md)
 - [Preferences](../reference/preferences.md)

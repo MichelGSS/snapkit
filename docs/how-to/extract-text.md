@@ -1,6 +1,6 @@
 # Copy text from an image (OCR)
 
-SnapKit can recognize the text in any capture and copy it to the clipboard, so you don't have to retype error messages, log lines, code or settings. Recognition runs entirely on your computer.
+SnapKit can recognize the text in any capture and copy it to the clipboard, so you don't have to retype error messages, log lines, code, or settings. Recognition runs entirely on your computer.
 
 SnapKit reads English and Portuguese, keeps indentation and blank lines, and has a separate engine for handwriting.
 
@@ -22,9 +22,7 @@ SnapKit reads only that area and copies the text. The image isn't changed.
 
 ## Read handwriting or decorative lettering
 
-If the result is poor because the text is handwritten, stylized or over a photo:
-
-1. In the **Extracted text** window, select **Read as handwriting**.
+If the result is poor because the text is handwritten, stylized, or over a photo, select **Read as handwriting** in the **Extracted text** window.
 
 SnapKit reads the same area again with its neural engine. This engine handles handwriting and decorative fonts better, but it's worse for code, because it loses capital letters and indentation.
 

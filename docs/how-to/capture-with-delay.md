@@ -1,11 +1,11 @@
 # Capture menus and tooltips with a delay
 
-Menus, drop-down lists and tooltips close as soon as you press a key or click somewhere else. A delay gives you time to open them before SnapKit takes the shot.
+Menus, drop-down lists, and tooltips close as soon as you press a key or click somewhere else. A delay gives you time to open them before SnapKit takes the shot.
 
 ## Set a delay
 
 1. Select **Options** in the SnapKit top bar.
-2. Under **Wait before capturing**, select **Delay 3 s**, **Delay 5 s** or **Delay 10 s**.
+2. Under **Wait before capturing**, select **Delay 3 s**, **Delay 5 s**, or **Delay 10 s**.
 
 The **Options** button shows the delay while it's on. It applies to every capture until you select **No delay**.
 
@@ -26,5 +26,5 @@ When the time is up, SnapKit takes the shot and opens it in the editor.
 
 ## Related
 
-- [Capture a region, a window or the whole screen](capture-region-window-screen.md)
+- [Capture a region, a window, or the whole screen](capture-region-window-screen.md)
 - [Capture modes](../reference/capture-modes.md)

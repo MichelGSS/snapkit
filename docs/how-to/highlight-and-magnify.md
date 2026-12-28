@@ -1,4 +1,4 @@
-# Draw attention with highlights, spotlight and magnifier
+# Draw attention with highlights, spotlight, and magnifier
 
 The tools in the **Highlight** group help readers find the important part of a busy screenshot.
 
@@ -36,5 +36,5 @@ You can also drag the small handles on the original area to change which part is
 
 ## Related
 
-- [Point things out with arrows, shapes and text](arrows-shapes-text.md)
+- [Point things out with arrows, shapes, and text](arrows-shapes-text.md)
 - [Editor tools and options](../reference/editor-tools.md)

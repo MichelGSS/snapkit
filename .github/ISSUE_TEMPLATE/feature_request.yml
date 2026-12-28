@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        SnapKit is 100% local: features that need a server or an account don't fit the project.
+        SnapKit is 100% local, so features that need a server or an account don't fit the project.
   - type: textarea
     id: problem
     attributes:

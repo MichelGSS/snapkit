@@ -1,6 +1,6 @@
-# Crop, resize, rotate and frame an image
+# Crop, resize, rotate, and frame an image
 
-These changes apply to the whole image. Do them before you annotate: annotations made before a crop, cut-out, rotation or resize become part of the image and can't be selected anymore.
+These changes apply to the whole image. Do them before you annotate: annotations made before one of them become part of the image and can't be selected anymore.
 
 ## Crop
 
@@ -21,7 +21,7 @@ A preview shows the strip that will be removed.
 ## Rotate or flip
 
 1. Select **Image** in the options bar.
-2. Select **Rotate left**, **Rotate right**, **Flip horizontally** or **Flip vertically**.
+2. Select **Rotate left**, **Rotate right**, **Flip horizontally**, or **Flip vertically**.
 
 ## Resize
 
@@ -36,6 +36,15 @@ A preview shows the strip that will be removed.
 3. Under **Frame**, select one of these:
    - **Border in the current color**, with the width set in the **Image** menu.
    - **Shadow**, which adds a white margin and a soft drop shadow. Use it to make screenshots stand out when you paste them into documents or slides.
+
+## Add a gradient background
+
+A background mockup places the image over a gradient, with rounded corners and a shadow. Use it for release notes, blog posts, and social media.
+
+1. Select **Image** in the options bar.
+2. Under **Background mockup**, choose a gradient, such as **Ocean** or **Slate**.
+3. Adjust **Padding**, **Corners**, and **Shadow**.
+4. Select **Apply background**.
 
 ## Related
 
