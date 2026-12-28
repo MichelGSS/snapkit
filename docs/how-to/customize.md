@@ -21,7 +21,7 @@ The status bar shows the new shortcut. If another app already uses that combinat
 
 ### Add shortcuts for other capture modes
 
-**Full screen**, **All screens**, **Scrolling**, **Panoramic**, **Step by step**, and **Video** can each have their own global shortcut. They're off by default.
+**Full screen**, **All screens**, **Scrolling**, **Panoramic**, **Step by step**, **Video**, and **Repeat last region** can each have their own global shortcut. They're off by default.
 
 1. Expand **Shortcuts for other modes**.
 2. Turn on the mode you want.
@@ -40,10 +40,15 @@ Under **Interface theme (updates colors right away):**, select a theme. The colo
 
 ## Choose what happens after a region capture
 
-**After choosing the region, annotate right there (Enter copies)** is on by default:
+Under **After choosing the region:**, select one of these options:
 
-- **On:** the capture stays on the screen with a small toolbar, and **Enter** copies it. See [quick annotation](quick-annotation.md).
-- **Off:** every region capture opens in the full editor.
+- **Annotate right there (Enter copies)** (default): the capture stays on the screen with a small toolbar, and **Enter** copies it. You can still move and resize the area. See [quick annotation](quick-annotation.md).
+- **Capture right away (copies immediately)**: SnapKit takes the shot when you release the mouse, copies it, and keeps it in the library. Nothing opens.
+- **Adjust the area first (opens in the editor)**: you can move and resize the area. Press **Enter** to confirm, and the capture opens in the full editor.
+
+## Choose how files are named
+
+New files are named with the date and time. To change that, type a name in **Name of new files:**, and use the buttons under it to add the date, the time, the window title, or a number. For example, `login-{nn}` gives `login-01.png`, `login-02.png`, and so on. See [File name placeholders](../reference/preferences.md#file-name-placeholders).
 
 ## Keep SnapKit in the tray
 

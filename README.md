@@ -113,6 +113,8 @@ Built with crisp **Inter** typography, custom vector icons, a collapsible tool r
     <td valign="top">
 
 - **Region, window, full screen** and **all screens**, each with its own optional global shortcut
+- **Repeat**: capture the last region again, in the same place
+- **Parts of a window** (Windows): turn the mouse wheel to pick a panel or a button
 - **Pin to screen**: float any capture always on top (25% to 400% zoom, adjustable opacity)
 - **Live overlay** (Windows and macOS): nothing freezes, windows are detected, and a magnifier helps you hit the pixel across mixed-DPI monitors
 - **Scrolling capture**: vertical, horizontal, or both, with fixed headers detected
@@ -123,9 +125,10 @@ Built with crisp **Inter** typography, custom vector icons, a collapsible tool r
 </td>
     <td valign="top">
 
-- **Quick annotation** right on the screen
-- **19 tools**: arrows, shapes, pen, text, callouts, numbered steps, 16 stamps, highlighter, spotlight, magnifier, pixelate, blur, eraser, crop, cut out
-- **Auto-redact**: local OCR finds emails, API keys, passwords, cards, CPF/CNPJ, phone numbers, and IP addresses, and covers each one with a solid bar for you to review
+- **Quick annotation** right on the screen, or a direct shot that copies the region as soon as you release the mouse
+- **20 tools**: arrows, shapes, pen, text, callouts, numbered steps, 16 stamps, highlighter, spotlight, magnifier, pixelate, blur, smart eraser, eraser, crop, cut out
+- **Auto-redact**: local OCR finds emails, API keys, passwords, cards, CPF/CNPJ, phone numbers, and IP addresses, and covers each one with a strong, irreversible blur for you to review
+- **Safe covers**: Blur, Pixelate, and the smart eraser use only the colors around the area, never what's under it
 - **Everything stays editable**, even after you reopen a capture from the library: multi-select, align and distribute, rotate, reorder (`[` / `]`), or paste clipboard images as layers (`Ctrl+V`)
 - **Styles**, eyedropper (`I`), rounded corners, frames, drop shadows, and background mockups
 
@@ -133,9 +136,10 @@ Built with crisp **Inter** typography, custom vector icons, a collapsible tool r
     <td valign="top">
 
 - **OCR**: Tesseract (English and Portuguese) and a neural engine for handwriting, or Apple's built-in **Vision** framework on macOS, with code indentation kept
+- **File names** you choose, such as `login-01.png`, and [screenshots from scripts](docs/how-to/keep-screenshots-up-to-date.md)
 - **Export** to **PNG, JPEG, WebP, BMP**, or **PDF**, including multi-page PDFs and combined images
 - **Screen recording** to MP4 (15 to 60 FPS) with system sound, microphone, and optional click highlights
-- **Video editor**: visual filmstrip, live audio preview with waveform, trim, crop, speed (0.5× to 2×), and **GIF** export
+- **Video editor**: visual filmstrip, live audio preview with waveform, trim, crop, speed (0.5× to 2×), **automatic zooms**, click highlights, backgrounds in 16:9, 1:1, and 9:16, and **GIF** export
 - **Library** of images, MP4s, and GIFs with editable annotations, favorites (★), tags, search, and drag-and-drop
 - **Interface** in English and Portuguese, with **nine themes** and a tray or menu bar icon
 

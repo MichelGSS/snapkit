@@ -26,7 +26,7 @@ A barra superior, acima do editor, tem estes comandos para a captura aberta:
 
 | Botão | Ação |
 |---|---|
-| **Ocultar dados** | Encontrar dados sensíveis com OCR e cobrir cada item com uma tarja sólida. Consulte [Ocultar dados](#ocultar-dados). |
+| **Ocultar dados** | Encontrar dados sensíveis com OCR e cobrir cada item com um desfoque forte e irreversível. Consulte [Ocultar dados](#ocultar-dados). |
 | **Ler texto** | Reconhecer o texto da imagem e copiá-lo |
 | **Fixar** | Manter a imagem sobre as outras janelas |
 | **Salvar…** | Salvar a imagem como PNG, JPEG, WebP, PDF ou BMP (**Ctrl+S**) |
@@ -50,8 +50,9 @@ A barra superior, acima do editor, tem estes comandos para a captura aberta:
 | Destacar | **Marca-texto** | Arraste sobre o texto para marcá-lo com um amarelo translúcido. | Cor quando selecionado |
 | | **Holofote** | Arraste sobre a área que deve continuar clara. | Nenhuma |
 | | **Lupa** | Arraste sobre um detalhe. Você pode mover e redimensionar a cópia ampliada. | **Ampliação** |
-| Ocultar | **Pixelizar** | Arraste sobre o conteúdo que você quer deixar em segundo plano. O efeito fica mais forte conforme a área aumenta. Não é seguro para segredos. | Nenhuma |
-| | **Desfocar** | Arraste sobre o conteúdo que você quer deixar em segundo plano. O efeito fica mais forte conforme a área aumenta. Não é seguro para segredos. | Nenhuma |
+| Ocultar | **Pixelizar** | Arraste sobre uma área para cobri-la com um mosaico. Usa apenas as cores em volta da área. | Nenhuma |
+| | **Desfocar** | Arraste sobre uma área para cobri-la com um desfoque forte. Usa apenas as cores em volta da área. | Nenhuma |
+| | **Borracha inteligente** | Arraste sobre um detalhe para cobri-lo e continuar o fundo sobre ele. | Nenhuma |
 | Imagem | **Recortar** | Arraste sobre a parte da imagem que você quer manter. | Nenhuma |
 | | **Cortar faixa** | Arraste para baixo para remover uma faixa horizontal, ou para o lado para remover uma vertical. | Nenhuma |
 | | **Extrair texto** | Arraste sobre o texto para reconhecê-lo e copiá-lo. | Nenhuma |
@@ -74,9 +75,9 @@ A barra da anotação rápida tem parte dessas ferramentas: **Selecionar**, **Se
 |---|---|
 | O que é coberto | Endereços de e-mail, chaves de API e tokens, senhas e outros valores que vêm depois de um rótulo, números de cartão, CPF e CNPJ, números de telefone e endereços IPv4 |
 | O que não é procurado | Nomes de pessoas, endereços residenciais, URLs internas |
-| Resultado | Uma tarja preta, sólida e opaca sobre cada item. Os pixels originais não estão na imagem copiada ou salva. |
-| Desfazer | Uma única etapa para todas as tarjas |
-| Edição | Cada tarja é um objeto que você pode mover, redimensionar ou apagar, inclusive depois de reabrir a captura pela biblioteca |
+| Resultado | Um desfoque muito forte sobre cada item, desenhado com a cor em volta dele. Nada dos pixels originais está na imagem copiada ou salva. |
+| Desfazer | Uma única etapa para todas as áreas cobertas |
+| Edição | Cada área coberta é um objeto que você pode mover, redimensionar ou apagar, inclusive depois de reabrir a captura pela biblioteca |
 | Processamento | OCR local. Nada sai do seu computador. |
 
 O OCR pode não perceber algum texto, então sempre revise a imagem. Consulte [Ocultar senhas e dados pessoais](/pt/docs/how-to/hide-sensitive-data).

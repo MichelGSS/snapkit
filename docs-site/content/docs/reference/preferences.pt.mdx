@@ -24,7 +24,8 @@ O ícone **Preferências**, na extremidade direita da barra superior, abre a jan
 | | **Tema da interface (muda as cores na hora):** | Consulte [Temas da interface](#temas-da-interface) | **Padrão** |
 | **Atalhos** | **Atalho global de captura (região)** | Consulte [Atalho global de captura](#atalho-global-de-captura) | **Alt+Shift+S** |
 | | **Atalhos para outros modos** | Um atalho para cada modo | Desativados |
-| **Captura** | **Depois de escolher a região, anotar ali mesmo (Enter copia)** | Ativada ou desativada | Ativada |
+| **Captura** | **Depois de escolher a região:** | Consulte [Depois de escolher a região](#depois-de-escolher-a-região) | **Anotar ali mesmo (Enter copia)** |
+| | **Nome dos novos arquivos:** | Texto e [marcadores](#marcadores-do-nome-de-arquivo) | `{date}_{time}` |
 | **Sistema** | **Fechar a janela mantém o SnapKit na bandeja** | Ativada ou desativada | Ativada |
 | | **Iniciar com o Windows (na bandeja)** | Ativada ou desativada | Desativada |
 | **Atualizações** | **Verificar automaticamente (uma vez por dia)** | Ativada ou desativada | Desativada |
@@ -41,7 +42,35 @@ Inicia uma captura de região em qualquer aplicativo.
 
 **Aplicar atalhos** registra a nova combinação. Se o sistema ou outro aplicativo já a usar, o SnapKit mantém o atalho anterior e mostra uma mensagem.
 
-**Atalhos para outros modos** segue as mesmas regras para **Tela cheia**, **Todas as telas**, **Rolagem**, **Panorâmica**, **Passo a passo** e **Vídeo**.
+**Atalhos para outros modos** segue as mesmas regras para **Tela cheia**, **Todas as telas**, **Rolagem**, **Panorâmica**, **Passo a passo**, **Vídeo** e **Repetir a última região**.
+
+## Depois de escolher a região
+
+Esta configuração vale para as capturas de região e para **Repetir**.
+
+| Opção | Quando você solta o mouse | Para onde a captura vai |
+|---|---|---|
+| **Anotar ali mesmo (Enter copia)** | A captura permanece na tela com a barra da anotação rápida | Área de transferência e biblioteca quando você pressiona **Enter** |
+| **Tirar o print direto (copia na hora)** | A captura é feita | Área de transferência e biblioteca. Nada abre. |
+| **Ajustar a área antes (abre no editor)** | Você pode mover e redimensionar a área e confirmar com **Enter** | Área de transferência, biblioteca e editor |
+
+Com um atraso definido, a captura sempre abre no editor. **Repetir** nunca pede para ajustar a área.
+
+## Marcadores do nome de arquivo
+
+**Nome dos novos arquivos:** define os nomes das novas capturas, gravações e GIFs na biblioteca e o nome que **Salvar…** sugere. Os arquivos que já existem não são renomeados.
+
+| Marcador | Vira | Exemplo |
+|---|---|---|
+| `{date}` | A data | `2026-11-10` |
+| `{time}` | A hora | `14-05-32` |
+| `{title}` | O título da janela que estava em uso, com até 60 caracteres | `Entrar` |
+| `{n}`, `{nn}`, `{nnn}` | O próximo número, com pelo menos um, dois ou três dígitos | `1`, `01`, `001` |
+
+- O número é um a mais que o maior número entre os arquivos com o mesmo nome na pasta.
+- Se um nome sem número já estiver em uso, o SnapKit acrescenta `_2`, `_3` e assim por diante.
+- Os caracteres que um nome de arquivo não pode ter, como `:` e `/`, viram espaços.
+- **Restaurar** volta para `{date}_{time}`.
 
 ## Início junto com o sistema
 
@@ -112,7 +141,8 @@ O `config.json` é um arquivo JSON simples na [pasta de preferências](/pt/docs/
     "scrolling": null,
     "panoramic": null,
     "steps": null,
-    "video": null
+    "video": null,
+    "last_region": null
   },
   "delay_secs": 0,
   "include_cursor": false,
@@ -124,7 +154,9 @@ O `config.json` é um arquivo JSON simples na [pasta de preferências](/pt/docs/
   "video_cursor": true,
   "video_highlight_clicks": false,
   "video_countdown": 3,
-  "quick_annotate": true,
+  "after_region": "annotate",
+  "file_name": "{date}_{time}",
+  "last_region": null,
   "styles": [],
   "theme": "Padrão",
   "language": "pt",
@@ -147,7 +179,9 @@ O `config.json` é um arquivo JSON simples na [pasta de preferências](/pt/docs/
 | `video_cursor` | booleano | Mostrar o ponteiro do mouse nas gravações |
 | `video_highlight_clicks` | booleano | Destacar os cliques do mouse nas gravações |
 | `video_countdown` | número | Contagem regressiva antes de uma gravação, em segundos: `0`, `3` ou `5` |
-| `quick_annotate` | booleano | Usar a anotação rápida nas capturas de região |
+| `after_region` | texto | O que acontece depois que você escolhe a região: `annotate`, `copy` ou `adjust`. Substitui `quick_annotate`, que o SnapKit ainda lê de arquivos antigos. |
+| `file_name` | texto | O nome dos novos arquivos, com [marcadores](#marcadores-do-nome-de-arquivo) |
+| `last_region` | lista ou `null` | A área da última captura de região, em pixels da tela: esquerda, topo, direita e base |
 | `styles` | lista | Estilos salvos do editor |
 | `theme` | texto | Identificador do tema. Os identificadores são os nomes em português, então a escolha vale nos dois idiomas: `Padrão`, `Dracula`, `Nord`, `One Dark`, `Monokai`, `Gruvbox Escuro`, `Tokyo Noite`, `Catppuccin Mocha`, `Solarized Claro`. |
 | `language` | texto ou `null` | `pt` ou `en`. `null` significa "seguir o idioma do sistema". |

@@ -26,7 +26,7 @@ The top bar above the editor has these commands for the open capture:
 
 | Button | Action |
 |---|---|
-| **Auto-redact** | Find sensitive data with OCR and cover each item with a solid bar. See [Auto-redact](#auto-redact). |
+| **Auto-redact** | Find sensitive data with OCR and cover each item with a strong, irreversible blur. See [Auto-redact](#auto-redact). |
 | **Read text** | Recognize the text in the image and copy it |
 | **Pin** | Keep the image on top of other windows |
 | **Save…** | Save the image as PNG, JPEG, WebP, PDF, or BMP (**Ctrl+S**) |
@@ -50,8 +50,9 @@ The top bar above the editor has these commands for the open capture:
 | Highlight | **Highlighter** | Drag over text to mark it with translucent yellow. | Color when selected |
 | | **Spotlight** | Drag over the area that should stay bright. | None |
 | | **Magnifier** | Drag over a detail. You can move and resize the enlarged copy. | **Zoom** |
-| Hide | **Pixelate** | Drag over content you want to play down. The effect gets stronger as the area gets larger. Not safe for secrets. | None |
-| | **Blur** | Drag over content you want to play down. The effect gets stronger as the area gets larger. Not safe for secrets. | None |
+| Hide | **Pixelate** | Drag over an area to cover it with a mosaic. It uses only the colors around the area. | None |
+| | **Blur** | Drag over an area to cover it with a strong blur. It uses only the colors around the area. | None |
+| | **Smart eraser** | Drag over a detail to cover it and continue the background over it. | None |
 | Image | **Crop** | Drag over the part of the image to keep. | None |
 | | **Cut out** | Drag down to remove a horizontal strip, or sideways to remove a vertical one. | None |
 | | **Grab text** | Drag over text to recognize and copy it. | None |
@@ -74,9 +75,9 @@ The quick annotation toolbar has a subset of these tools: **Select**, **Arrow**,
 |---|---|
 | What it covers | Email addresses, API keys and tokens, passwords and other values that follow a label, card numbers, CPF and CNPJ numbers, phone numbers, and IPv4 addresses |
 | What it doesn't look for | People's names, street addresses, internal URLs |
-| Result | A solid, opaque black bar over each item. The original pixels aren't in the copied or saved image. |
-| Undo | One step for all the bars |
-| Editing | Each bar is an object you can move, resize, or delete, also after you reopen the capture from the library |
+| Result | A very strong blur over each item, drawn from the color around it. Nothing of the original pixels is in the copied or saved image. |
+| Undo | One step for all the covered areas |
+| Editing | Each covered area is an object you can move, resize, or delete, also after you reopen the capture from the library |
 | Processing | Local OCR. Nothing leaves your computer. |
 
 OCR can miss text, so always review the image. See [Hide passwords and personal data](/en/docs/how-to/hide-sensitive-data).

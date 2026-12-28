@@ -34,6 +34,7 @@ Start here if you're new to SnapKit. Each tutorial takes 5 to 15 minutes.
 - [Capture a long page with scrolling capture](how-to/capture-scrolling.md)
 - [Capture an area you scroll yourself (panoramic)](how-to/capture-panoramic.md)
 - [Capture menus and tooltips with a delay](how-to/capture-with-delay.md)
+- [Keep documentation screenshots up to date](how-to/keep-screenshots-up-to-date.md)
 
 ### Annotate and edit
 
@@ -51,6 +52,7 @@ Start here if you're new to SnapKit. Each tutorial takes 5 to 15 minutes.
 - [Copy text from an image (OCR)](how-to/extract-text.md)
 - [Record the screen as video or GIF](how-to/record-video-gif.md)
 - [Trim a recording and convert it to GIF](how-to/trim-and-convert.md)
+- [Add zooms and a background to a recording](how-to/polish-recording.md)
 - [Copy, save, and reuse captures](how-to/copy-and-save.md)
 - [Find, reopen, and delete captures in the library](how-to/library.md)
 

@@ -54,7 +54,7 @@ export default async function HomePage({
           src: '/media/pt-br-editor.png',
           alt: 'Editor do SnapKit em português com barra de ferramentas, passos numerados, balão e biblioteca',
           caption:
-            'Editor completo com 19 ferramentas, passos numerados, balões e biblioteca integrada.',
+            'Editor completo com 20 ferramentas, passos numerados, balões e biblioteca integrada.',
         },
         {
           id: 'quick',
@@ -90,7 +90,7 @@ export default async function HomePage({
           src: '/media/editor.png',
           alt: 'SnapKit editor with compact tool rail, top capture bar, and library sidebar',
           caption:
-            'Full editor with 19 tools, numbered steps, callouts, and an integrated capture library.',
+            'Full editor with 20 tools, numbered steps, callouts, and an integrated capture library.',
         },
         {
           id: 'quick',
@@ -124,7 +124,7 @@ export default async function HomePage({
     ? [
         {
           title: 'Ocultar dados sensíveis',
-          desc: 'Cubra e-mails, chaves, cartões e CPF com tarjas sólidas e desfoque ou pixelize detalhes de baixo risco.',
+          desc: 'Cubra e-mails, chaves, cartões e CPF com um desfoque forte e irreversível.',
           src: '/media/hide-sensitive-data.gif',
           href: `${base}/how-to/hide-sensitive-data`,
         },
@@ -162,7 +162,7 @@ export default async function HomePage({
     : [
         {
           title: 'Hide sensitive data',
-          desc: 'Cover emails, keys, and card numbers with solid bars, and blur or pixelate low-risk details.',
+          desc: 'Cover emails, keys, and card numbers with a strong, irreversible blur.',
           src: '/media/hide-sensitive-data.gif',
           href: `${base}/how-to/hide-sensitive-data`,
         },

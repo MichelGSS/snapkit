@@ -6,9 +6,10 @@ Choose the method that fits the content:
 
 | Method | Result | Use it for |
 |---|---|---|
-| [Auto-redact](#redact-automatically) | Solid bars over the sensitive data SnapKit finds | A first pass over any screenshot |
-| [Filled rectangle](#cover-an-area-by-hand) | A solid shape over an area you choose | Passwords, keys, names, and anything Auto-redact missed |
-| [Blur or Pixelate](#blur-or-pixelate-low-risk-content) | Text that's hard to read | Content you want to play down, not secrets |
+| [Auto-redact](#redact-automatically) | A strong, irreversible blur over the sensitive data SnapKit finds | A first pass over any screenshot |
+| [Blur or Pixelate](#cover-an-area-by-hand) | A strong blur or a mosaic over an area you choose | Passwords, keys, names, and anything Auto-redact missed |
+| [Filled rectangle](#use-a-solid-color) | A solid shape over an area you choose | Covers that must be obvious to the reader |
+| [Smart eraser](#erase-a-detail-without-leaving-a-mark) | The background continues over the area | Details that would distract the reader |
 | [Cut out](#remove-a-strip-with-private-content) | The strip is removed from the image | Whole rows, columns, or blocks |
 
 ## Redact automatically
@@ -18,19 +19,28 @@ Auto-redact reads the image with text recognition on your computer. It covers em
 1. Open the capture in the editor.
 2. Select **Auto-redact** in the top bar.
 
-   SnapKit places a solid black bar over each item it finds. The status bar shows how many items it covered.
+   SnapKit places a strong blur over each item it finds. The status bar shows how many items it covered.
 
-3. Compare the bars with the image, line by line.
-4. Cover anything that was missed, as described in the next section.
+3. Check the image line by line.
+4. Cover anything that was missed. See [Cover an area by hand](#cover-an-area-by-hand).
 
-Each bar is an object, so you can move, resize, or delete it like any other annotation. To remove all the bars at once, press **Ctrl+Z** right after you run Auto-redact.
+Each covered area is an object, so you can move, resize, or delete it like any other annotation. To remove them all at once, press **Ctrl+Z** right after you run Auto-redact.
+
+SnapKit draws the blur from the color around the data, not from the data itself, so the original text can't be recovered from the copied or saved image. See [Why a cover can't be undone](../explanation/annotations.md#why-a-cover-cant-be-undone).
 
 > [!IMPORTANT]
 > Text recognition can miss small, stylized, or low-contrast text. Auto-redact also doesn't look for people's names, street addresses, or internal URLs. Always review the image yourself before you share it.
 
 ## Cover an area by hand
 
-A filled rectangle replaces the area with a solid color, so nothing of the original shows in the copied or saved image.
+**Blur** and **Pixelate** replace the area with a strong blur or a mosaic. Like Auto-redact, they use only the colors around the area, so nothing of the original is in the copied or saved image.
+
+1. In the editor or the quick annotation toolbar, select **Blur** or **Pixelate**.
+2. Drag over the information you want to hide. Cover the whole text, with a little room around it.
+
+### Use a solid color
+
+A filled rectangle makes it obvious that something was covered.
 
 1. In the editor, select **Rectangle**.
 2. Select **Fill** in the options bar.
@@ -44,17 +54,16 @@ A filled rectangle replaces the area with a solid color, so nothing of the origi
 If you're in quick annotation, press **Ctrl+E** first to continue in the editor. The quick annotation toolbar doesn't have **Fill** or **Auto-redact**.
 
 > [!CAUTION]
-> Don't use the **Eraser** over a cover. The eraser brings back the original pixels, including the ones you hid.
+> Don't use the **Eraser** over a cover. The eraser brings back the original pixels, including the ones you hid. The **Smart eraser** is a different tool and never does that.
 
-## Blur or pixelate low-risk content
+## Erase a detail without leaving a mark
 
-**Blur** and **Pixelate** make text hard to read without drawing attention to it. The effect gets stronger as the area gets larger.
+**Smart eraser** covers an area and continues the background over it. Use it for clutter, such as a notification badge or a stray label.
 
-1. In the editor or the quick annotation toolbar, select **Pixelate** or **Blur**.
-2. Drag over the content you want to play down.
+1. In the editor, select **Smart eraser** in the **Hide** group.
+2. Drag over the detail, starting and ending on the background around it.
 
-> [!WARNING]
-> Don't use **Blur** or **Pixelate** for passwords, keys, or personal data. Blurred or pixelated text can sometimes be reconstructed. Use a solid cover instead.
+It works best on plain colors, gradients, and straight lines. Over a photo or a busy area, use **Blur** instead. The reader can't tell that something was removed, so use a visible cover when that matters.
 
 ## Remove a strip with private content
 

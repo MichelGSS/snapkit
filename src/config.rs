@@ -103,6 +103,7 @@ pub enum CaptureShortcutMode {
     Panoramic,
     Steps,
     Video,
+    LastRegion,
 }
 
 /// Optional per-mode global shortcuts, in addition to the primary `hotkey`.
@@ -115,6 +116,7 @@ pub struct ModeHotkeysCfg {
     pub panoramic: Option<HotkeyCfg>,
     pub steps: Option<HotkeyCfg>,
     pub video: Option<HotkeyCfg>,
+    pub last_region: Option<HotkeyCfg>,
 }
 
 impl ModeHotkeysCfg {
@@ -126,6 +128,7 @@ impl ModeHotkeysCfg {
             CaptureShortcutMode::Panoramic => self.panoramic.as_ref(),
             CaptureShortcutMode::Steps => self.steps.as_ref(),
             CaptureShortcutMode::Video => self.video.as_ref(),
+            CaptureShortcutMode::LastRegion => self.last_region.as_ref(),
         }
     }
 
@@ -137,6 +140,7 @@ impl ModeHotkeysCfg {
             CaptureShortcutMode::Panoramic => &mut self.panoramic,
             CaptureShortcutMode::Steps => &mut self.steps,
             CaptureShortcutMode::Video => &mut self.video,
+            CaptureShortcutMode::LastRegion => &mut self.last_region,
         }
     }
 
@@ -144,7 +148,7 @@ impl ModeHotkeysCfg {
         *self.get_mut(mode) = val;
     }
 
-    pub fn all(&self) -> [(CaptureShortcutMode, Option<&HotkeyCfg>); 6] {
+    pub fn all(&self) -> [(CaptureShortcutMode, Option<&HotkeyCfg>); 7] {
         [
             (CaptureShortcutMode::FullScreen, self.full_screen.as_ref()),
             (CaptureShortcutMode::AllScreens, self.all_screens.as_ref()),
@@ -152,6 +156,7 @@ impl ModeHotkeysCfg {
             (CaptureShortcutMode::Panoramic, self.panoramic.as_ref()),
             (CaptureShortcutMode::Steps, self.steps.as_ref()),
             (CaptureShortcutMode::Video, self.video.as_ref()),
+            (CaptureShortcutMode::LastRegion, self.last_region.as_ref()),
         ]
     }
 }
@@ -165,6 +170,19 @@ fn key_code(key: &str) -> Option<Code> {
         F10, F11, F12, PrintScreen,
     ];
     KEYS.iter().position(|k| *k == key).map(|i| CODES[i])
+}
+
+/// What a region capture does once the region is chosen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AfterRegion {
+    /// The capture stays on the screen, with the quick annotation tools.
+    #[default]
+    Annotate,
+    /// The shot is taken right away: copied, kept in the library, and nothing opens.
+    Copy,
+    /// The region can still be moved and resized; the capture opens in the editor.
+    Adjust,
 }
 
 /// Video encoding quality preset for screen recordings.
@@ -210,9 +228,15 @@ pub struct Config {
     pub video_highlight_clicks: bool,
     /// Countdown in seconds before video recording begins (`0`, `3`, or `5`).
     pub video_countdown: u32,
-    /// After choosing the region, annotate right there, on the screen, instead of opening the
-    /// editor.
-    pub quick_annotate: bool,
+    /// What happens after choosing the region.
+    pub after_region: AfterRegion,
+    /// How the choice above was stored up to 0.8.1: `false` opened the editor. Only read.
+    #[serde(skip_serializing)]
+    quick_annotate: Option<bool>,
+    /// How new captures and recordings are named; see [`crate::naming`].
+    pub file_name: String,
+    /// Area of the last region capture, in screen pixels, to capture it again.
+    pub last_region: Option<crate::platform::PxRect>,
     /// Styles saved in the editor (tool + options).
     pub styles: Vec<crate::editor::Style>,
     /// Name of the interface color theme; see `theme::THEMES`.
@@ -241,7 +265,10 @@ impl Default for Config {
             video_cursor: true,
             video_highlight_clicks: false,
             video_countdown: 3,
-            quick_annotate: true,
+            after_region: AfterRegion::default(),
+            quick_annotate: None,
+            file_name: crate::naming::DEFAULT_TEMPLATE.to_owned(),
+            last_region: None,
             styles: Vec::new(),
             theme: "Padrão".to_owned(),
             language: None,
@@ -288,7 +315,11 @@ impl Config {
 
     fn try_parse(text: &str) -> Result<Self, serde_json::Error> {
         // Notepad and PowerShell may save with a byte order mark, which JSON doesn't allow.
-        serde_json::from_str(text.trim_start_matches('\u{feff}'))
+        let mut cfg: Self = serde_json::from_str(text.trim_start_matches('\u{feff}'))?;
+        if cfg.quick_annotate.take() == Some(false) && cfg.after_region == AfterRegion::default() {
+            cfg.after_region = AfterRegion::Adjust;
+        }
+        Ok(cfg)
     }
 
     #[cfg(test)]
@@ -429,6 +460,18 @@ mod tests {
     fn the_update_check_is_off_unless_turned_on() {
         assert!(!Config::default().check_updates);
         assert!(!Config::parse("{}").check_updates, "an older config.json leaves it off");
+    }
+
+    #[test]
+    fn the_older_quick_annotation_choice_is_kept() {
+        let after = |text: &str| Config::parse(text).after_region;
+        assert_eq!(after("{}"), AfterRegion::Annotate);
+        assert_eq!(after(r#"{"quick_annotate": true}"#), AfterRegion::Annotate);
+        assert_eq!(after(r#"{"quick_annotate": false}"#), AfterRegion::Adjust);
+        assert_eq!(after(r#"{"after_region": "copy"}"#), AfterRegion::Copy);
+        let saved = serde_json::to_string(&Config::parse(r#"{"quick_annotate": false}"#)).unwrap();
+        assert!(!saved.contains("quick_annotate"), "the older field isn't written again");
+        assert_eq!(after(&saved), AfterRegion::Adjust);
     }
 
     #[test]
@@ -599,7 +642,7 @@ mod tests {
         let text = serde_json::to_string(&cfg).unwrap();
         let parsed = Config::try_parse(&text).unwrap();
         assert_eq!(parsed, cfg);
-        assert_eq!(parsed.mode_hotkeys.all().len(), 6);
+        assert_eq!(parsed.mode_hotkeys.all().len(), 7);
     }
 
     #[test]

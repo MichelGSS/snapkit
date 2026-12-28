@@ -9,14 +9,15 @@ On macOS, use **Command** instead of **Ctrl** in SnapKit's own windows, and **Op
 | Shortcut | Action |
 |---|---|
 | **Alt+Shift+S** | Start a region capture. You can change it in [Preferences](preferences.md#global-capture-shortcut). |
-| Custom per-mode shortcuts | Optional global shortcuts for **Full screen**, **All screens**, **Scrolling**, **Panoramic**, **Step by step**, and **Video**, configured in [Preferences](preferences.md#global-capture-shortcut). |
+| Custom per-mode shortcuts | Optional global shortcuts for **Full screen**, **All screens**, **Scrolling**, **Panoramic**, **Step by step**, **Video**, and **Repeat last region**, configured in [Preferences](preferences.md#global-capture-shortcut). |
 
 ## Selecting an area
 
 | Shortcut | Action |
 |---|---|
 | Drag | Select a region |
-| Click | Capture the window under the pointer |
+| Click | Capture the window under the pointer, or the outlined part of it |
+| Mouse wheel | On Windows, outline a smaller or larger part of the window |
 | **Enter** or **Ctrl+C** | Confirm an adjusted region |
 | Double-click inside the region | Confirm an adjusted region |
 | Arrow keys | Move an adjusted region 1 pixel |
@@ -107,6 +108,7 @@ When a text is being typed or an annotation is selected, **Enter** and **Esc** a
 | **]** | End the clip at the playhead (**Mark out**) |
 | **Home** | Go to the start of the clip |
 | **End** | Go to the end of the clip |
+| **Delete** or **Backspace** | Remove the selected zoom or stretch |
 
 ## Library
 

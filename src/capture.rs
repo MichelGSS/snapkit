@@ -302,11 +302,7 @@ fn clip_to_image(r: PxRect, w: i32, h: i32) -> Option<PxRect> {
 
 /// The frontmost window that contains the point (in image pixels).
 pub fn window_at(windows: &[PxRect], x: f32, y: f32) -> Option<PxRect> {
-    let (x, y) = (x as i32, y as i32);
-    windows
-        .iter()
-        .copied()
-        .find(|r| x >= r.0 && x < r.2 && y >= r.1 && y < r.3)
+    windows.iter().copied().find(|r| platform::rect_contains(*r, (x as i32, y as i32)))
 }
 
 /// Crops `img` to the rectangle given in pixels, clamped to the image edges. Returns `None` if the

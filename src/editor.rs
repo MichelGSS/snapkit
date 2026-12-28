@@ -27,8 +27,10 @@ pub enum Tool {
     Pixelate,
     /// Brings back the original capture wherever it passes, erasing what was drawn there.
     Erase,
-    /// Soft blur, an alternative to pixelation.
+    /// What looks like a strong blur, an alternative to pixelation.
     Blur,
+    /// Smart eraser: covers the area with the background around it.
+    Patch,
     /// Darkens everything except the dragged area.
     Spotlight,
     /// Ready-made symbols (check, cross, warning…), one per click.
@@ -47,7 +49,7 @@ pub enum Tool {
 }
 
 /// Each tool with its name in Portuguese and in English.
-const TOOLS: [(Tool, &str, &str); 19] = [
+const TOOLS: [(Tool, &str, &str); 20] = [
     (Tool::Select, "Selecionar", "Select"),
     (Tool::Erase, "Borracha", "Eraser"),
     (Tool::Arrow, "Seta", "Arrow"),
@@ -60,6 +62,7 @@ const TOOLS: [(Tool, &str, &str); 19] = [
     (Tool::Callout, "Balão", "Callout"),
     (Tool::Pixelate, "Pixelizar", "Pixelate"),
     (Tool::Blur, "Desfocar", "Blur"),
+    (Tool::Patch, "Borracha inteligente", "Smart eraser"),
     (Tool::Magnify, "Lupa", "Magnifier"),
     (Tool::Spotlight, "Holofote", "Spotlight"),
     (Tool::Stamp, "Carimbo", "Stamp"),
@@ -120,7 +123,7 @@ const TOOL_GROUPS: [(&str, &str, &[Tool]); 6] = [
     ("Desenhar", "Draw", &[Tool::Arrow, Tool::Line, Tool::Rect, Tool::Ellipse, Tool::Pen]),
     ("Explicar", "Explain", &[Tool::Text, Tool::Callout, Tool::Step, Tool::Stamp]),
     ("Destacar", "Highlight", &[Tool::Highlight, Tool::Spotlight, Tool::Magnify]),
-    ("Ocultar", "Hide", &[Tool::Pixelate, Tool::Blur]),
+    ("Ocultar", "Hide", &[Tool::Pixelate, Tool::Blur, Tool::Patch]),
     ("Imagem", "Image", &[Tool::Crop, Tool::CutOut, Tool::GrabText]),
 ];
 
@@ -160,6 +163,10 @@ fn tool_hint(tool: Tool) -> &'static str {
         ),
         Tool::Spotlight => t!("Arraste sobre a área que deve continuar clara", "Drag over the area that should stay bright"),
         Tool::Pixelate | Tool::Blur => t!("Arraste sobre o que deve ficar ilegível", "Drag over what should become unreadable"),
+        Tool::Patch => t!(
+            "Arraste sobre o que deve sumir; o fundo em volta continua por cima",
+            "Drag over what should disappear; the background around it continues over it"
+        ),
         Tool::Crop => t!("Arraste sobre a parte da imagem que fica", "Drag over the part of the image to keep"),
         Tool::CutOut => t!(
             "Arraste para baixo para tirar uma faixa horizontal, ou para o lado para tirar uma vertical",
@@ -190,6 +197,7 @@ fn tool_for(op: &Op) -> Tool {
         Op::Spotlight { .. } => Tool::Spotlight,
         Op::Pixelate { .. } => Tool::Pixelate,
         Op::Blur { .. } => Tool::Blur,
+        Op::Patch { .. } => Tool::Patch,
         Op::Magnify { .. } => Tool::Magnify,
         Op::Crop { .. }
         | Op::Rotate { .. }
@@ -239,6 +247,7 @@ impl Relevant {
             | Tool::Spotlight
             | Tool::Pixelate
             | Tool::Blur
+            | Tool::Patch
             | Tool::Crop
             | Tool::CutOut
             | Tool::GrabText => Self::default(),
@@ -261,9 +270,6 @@ const PALETTE: [Color32; 6] = [
 ];
 
 const HIGHLIGHT_COLOR: Rgba = [255, 235, 60, 255];
-
-/// Color of the bars that Auto-redact puts over sensitive data. It must stay opaque.
-const REDACT_COLOR: Rgba = [20, 20, 20, 255];
 
 /// egui's default font, reused to draw text on the image.
 pub fn default_font() -> FontArc {
@@ -896,29 +902,17 @@ impl Editor {
         self.select(self.history.ops().len() - 1);
     }
 
-    /// Covers a batch of `(x1, y1, x2, y2)` regions with solid bars, whatever the active tool, in a
-    /// single undo step, and selects them. The bars are filled rectangles, editable like any other.
-    ///
-    /// Blur and Pixelate keep traces of what is underneath; a solid bar keeps none. The corners go
-    /// out to whole pixels, so the smoothing of the edges doesn't let the capture show through.
+    /// Covers a batch of `(x1, y1, x2, y2)` regions with `Op::Blur`, whatever the active tool, in a
+    /// single undo step, and selects them. They can be moved, resized, and deleted like any other.
+    /// The corners go out to whole pixels, so that no edge of the text is left outside.
     pub fn apply_redactions(&mut self, boxes: &[(f32, f32, f32, f32)]) -> usize {
         if boxes.is_empty() {
             return 0;
         }
         self.commit_pending_text();
-        let width = self.width;
         let ops: Vec<Op> = boxes
             .iter()
-            .map(|&(x1, y1, x2, y2)| Op::Rect {
-                a: (x1.floor(), y1.floor()),
-                b: (x2.ceil(), y2.ceil()),
-                color: REDACT_COLOR,
-                width,
-                filled: true,
-                dashed: false,
-                angle: 0.0,
-                radius: 0.0,
-            })
+            .map(|&(x1, y1, x2, y2)| Op::Blur { a: (x1.floor(), y1.floor()), b: (x2.ceil(), y2.ceil()) })
             .collect();
         let count = ops.len();
         let start_idx = self.history.ops().len();
@@ -1282,8 +1276,8 @@ impl Editor {
             if ui
                 .button(t!("Ocultar dados sensíveis (OCR)", "Auto-redact sensitive data (OCR)"))
                 .on_hover_text(t!(
-                    "Detecta e-mails, CPFs, cartões, telefones, IPs e chaves de API na imagem e cobre cada um com uma tarja preta editável.",
-                    "Detects emails, IDs, cards, phones, IPs, and API keys in the image and covers each one with an editable black bar."
+                    "Detecta e-mails, CPFs, cartões, telefones, IPs e chaves de API na imagem e cobre cada um com um desfoque forte e editável.",
+                    "Detects emails, IDs, cards, phones, IPs, and API keys in the image and covers each one with a strong, editable blur."
                 ))
                 .clicked()
             {
@@ -2155,8 +2149,11 @@ impl Editor {
 
         let pointer = response.interact_pointer_pos().map(to_img);
         if response.drag_started() {
-            self.drag_start = pointer;
+            // From where the button went down: a drag is only recognized after a few pixels, and a
+            // cover that starts late leaves the first letter showing.
+            self.drag_start = ctx.input(|i| i.pointer.press_origin()).map(to_img).or(pointer);
             self.pen_points.clear();
+            self.pen_points.extend(self.drag_start.filter(|_| matches!(self.tool, Tool::Pen | Tool::Erase)));
         }
         if let (Some(start), Some(cur)) = (self.drag_start, pointer) {
             if matches!(self.tool, Tool::Pen | Tool::Erase) && self.pen_points.last() != Some(&cur) {
@@ -2811,6 +2808,7 @@ impl Editor {
             Tool::Highlight => area_ok.then_some(Op::Highlight { a, b, color: HIGHLIGHT_COLOR, angle: 0.0 }),
             Tool::Pixelate => area_ok.then_some(Op::Pixelate { a, b }),
             Tool::Blur => area_ok.then_some(Op::Blur { a, b }),
+            Tool::Patch => area_ok.then_some(Op::Patch { a, b }),
             Tool::Spotlight => area_ok.then_some(Op::Spotlight { a, b }),
             Tool::Magnify => area_ok.then(|| {
                 let img = self.history.image();
@@ -2914,7 +2912,7 @@ impl Editor {
             Tool::Highlight => {
                 painter.rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(255, 235, 60, 110));
             }
-            Tool::Pixelate | Tool::Blur => {
+            Tool::Pixelate | Tool::Blur | Tool::Patch => {
                 painter.rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(128, 128, 128, 140));
                 painter.rect_stroke(rect, 0.0, Stroke::new(1.0, Color32::WHITE), StrokeKind::Middle);
             }
@@ -3492,7 +3490,7 @@ mod tests {
     }
 
     #[test]
-    fn auto_redaction_bars_are_opaque_to_the_last_pixel_with_any_tool() {
+    fn auto_redaction_keeps_nothing_of_the_area_with_any_tool() {
         let ctx = egui::Context::default();
         // Noise in every channel, taller than the 8191 px tiles that tiny-skia splits large images in.
         let mut seed = 7u32;
@@ -3507,21 +3505,32 @@ mod tests {
             (0.0, 40.01, 7.99, 44.99),
             (20.9, 8180.4, 61.1, 8200.6),
         ];
+        let covered = |x: u32, y: u32| {
+            boxes.iter().any(|&(x1, y1, x2, y2): &(f32, f32, f32, f32)| {
+                (x1.floor()..x2.ceil()).contains(&(x as f32)) && (y1.floor()..y2.ceil()).contains(&(y as f32))
+            })
+        };
+        // The same capture with other content under the boxes: the result must be the same image.
+        let mut other = noise.clone();
+        for (x, y, p) in other.enumerate_pixels_mut() {
+            if covered(x, y) {
+                p.0 = [255 - p.0[0], 255 - p.0[1], 255 - p.0[2], 255];
+            }
+        }
         for tool in [Tool::Select, Tool::Blur, Tool::Pixelate, Tool::Rect, Tool::Arrow] {
             let mut ed = Editor::new(&ctx, noise.clone(), Color32::WHITE);
             ed.tool = tool;
             (ed.dashed, ed.filled, ed.rect_radius) = (true, false, 24.0);
             assert_eq!(ed.apply_redactions(&boxes), boxes.len());
             for op in ed.ops() {
-                assert!(matches!(op, Op::Rect { filled: true, dashed: false, color: [_, _, _, 255], .. }), "{op:?}");
+                assert!(matches!(op, Op::Blur { .. }), "{op:?}");
             }
             for (x, y, p) in ed.image().enumerate_pixels() {
-                let covered = boxes.iter().any(|&(x1, y1, x2, y2): &(f32, f32, f32, f32)| {
-                    (x1.floor()..x2.ceil()).contains(&(x as f32)) && (y1.floor()..y2.ceil()).contains(&(y as f32))
-                });
-                let expected = if covered { REDACT_COLOR } else { noise.get_pixel(x, y).0 };
-                assert_eq!(p.0, expected, "pixel ({x}, {y}), tool {tool:?}");
+                assert!(covered(x, y) || p == noise.get_pixel(x, y), "pixel ({x}, {y}), tool {tool:?}");
             }
+            let mut twin = Editor::new(&ctx, other.clone(), Color32::WHITE);
+            twin.apply_redactions(&boxes);
+            assert!(twin.image() == ed.image(), "the covered content shows, tool {tool:?}");
             // The library reopens the annotations from JSON: same image.
             let json = serde_json::to_string(ed.ops()).unwrap();
             let reopened = History::from_parts(noise.clone(), serde_json::from_str(&json).unwrap(), default_font());
@@ -3530,7 +3539,7 @@ mod tests {
     }
 
     #[test]
-    fn a_single_auto_redaction_bar_is_selected_and_stays_editable() {
+    fn a_single_auto_redaction_is_selected_and_stays_editable() {
         let ctx = egui::Context::default();
         let mut ed = Editor::new(&ctx, RgbaImage::from_pixel(200, 120, image::Rgba(WHITE)), Color32::WHITE);
         ed.apply_redactions(&[(10.2, 10.2, 60.0, 30.0)]);
@@ -3539,9 +3548,9 @@ mod tests {
         moved.translate(100.0, 50.0);
         ed.change(0, moved);
         assert_eq!(ed.image().get_pixel(30, 20).0, WHITE);
-        assert_eq!(ed.image().get_pixel(130, 70).0, REDACT_COLOR);
+        assert_ne!(ed.image().get_pixel(130, 70).0, WHITE);
         ed.undo();
-        assert_eq!(ed.image().get_pixel(30, 20).0, REDACT_COLOR);
+        assert_ne!(ed.image().get_pixel(30, 20).0, WHITE);
         ed.undo();
         assert!(ed.is_blank());
     }

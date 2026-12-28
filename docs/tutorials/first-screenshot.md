@@ -46,8 +46,8 @@ Part of the area may distract from your point, such as a sidebar or an unrelated
 
 The area turns into large blocks.
 
-> [!IMPORTANT]
-> Pixelation isn't safe for passwords, keys, or personal data. Cover them with **Auto-redact** or a filled rectangle in the editor. See [Hide passwords and personal data](../how-to/hide-sensitive-data.md).
+> [!NOTE]
+> **Pixelate** draws the blocks from the colors around the area, so it also works for passwords, keys, and personal data. Cover the whole text. See [Hide passwords and personal data](../how-to/hide-sensitive-data.md).
 
 ## Step 6: Copy the result
 

@@ -37,7 +37,7 @@ pub enum Icon {
     ImageOps,
     UpdateArrow,
 
-    // 19 annotation tools
+    // 20 annotation tools
     Select,
     Eraser,
     Arrow,
@@ -54,6 +54,7 @@ pub enum Icon {
     Magnify,
     Pixelate,
     Blur,
+    SmartEraser,
     Crop,
     CutOut,
     GrabText,
@@ -144,6 +145,7 @@ impl Icon {
         Icon::Magnify,
         Icon::Pixelate,
         Icon::Blur,
+        Icon::SmartEraser,
         Icon::Crop,
         Icon::CutOut,
         Icon::GrabText,
@@ -212,6 +214,7 @@ pub fn for_tool(tool: crate::editor::Tool) -> Icon {
         Tool::Magnify => Icon::Magnify,
         Tool::Pixelate => Icon::Pixelate,
         Tool::Blur => Icon::Blur,
+        Tool::Patch => Icon::SmartEraser,
         Tool::Crop => Icon::Crop,
         Tool::CutOut => Icon::CutOut,
         Tool::GrabText => Icon::GrabText,
@@ -642,6 +645,12 @@ pub fn rasterize(icon: Icon) -> Vec<u8> {
                 c.stroke_dashed(&p, 1.8, 2.0);
             }
             c.fill_circle(12.0, 12.0, 1.8);
+        }
+        Icon::SmartEraser => {
+            c.poly(&[(12.2, 7.0), (17.4, 12.2), (9.6, 20.0), (5.6, 20.0), (3.6, 18.0), (3.6, 15.6)], true);
+            c.line(7.4, 11.8, 12.6, 17.0);
+            c.line(18.4, 3.2, 18.4, 8.4);
+            c.line(15.8, 5.8, 21.0, 5.8);
         }
         Icon::Crop => {
             c.poly(&[(7.0, 3.5), (7.0, 17.0), (20.5, 17.0)], false);

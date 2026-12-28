@@ -2,7 +2,7 @@
 
 Quick annotation keeps a region capture exactly where it was on the screen, with a compact toolbar next to it. You add arrows, labels, or numbered steps and press **Enter**. The editor never opens, so you go from "I need a screenshot" to "pasted" in a few seconds.
 
-Quick annotation is on by default. If region captures open in the editor instead, turn on **After choosing the region, annotate right there (Enter copies)** in [Preferences](customize.md#choose-what-happens-after-a-region-capture). It isn't used when a capture delay is set.
+Quick annotation is on by default. If region captures do something else, select **Annotate right there (Enter copies)** in [Preferences](customize.md#choose-what-happens-after-a-region-capture). It isn't used when a capture delay is set.
 
 ## Annotate a region capture
 
@@ -41,7 +41,7 @@ While you drag, the area shows the live screen with your annotations on top. Whe
 
 Press **Ctrl+E** to continue in the full editor with everything you've drawn. There you have every tool, styles, zoom, and the **Image** menu.
 
-Continue in the editor when you need to hide passwords, keys, or personal data. **Auto-redact** and filled rectangles are available only there. See [Hide passwords and personal data](hide-sensitive-data.md).
+To hide a password, a key, or personal data, drag over it with **Blur** or **Pixelate**. Continue in the editor to use **Auto-redact**, the **Smart eraser**, or a filled rectangle. See [Hide passwords and personal data](hide-sensitive-data.md).
 
 ## Related
 

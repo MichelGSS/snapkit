@@ -1,0 +1,46 @@
+---
+title: "Manter as capturas da documentação atualizadas"
+description: "Capture a mesma área de novo a cada versão, numere os arquivos em sequência e faça capturas por script, sem abrir nenhuma janela."
+---
+
+Uma página de documentação costuma precisar da mesma captura de novo a cada versão. O SnapKit pode capturar a mesma área da última vez, nomear os arquivos em sequência e ser executado por um script.
+
+## Capturar a mesma área de novo
+
+1. Capture uma região uma vez, como descrito em [Capturar uma região](/pt/docs/how-to/capture-region-window-screen#capturar-uma-região).
+2. Quando precisar da mesma área de novo, selecione **Repetir** na barra superior. No menu da bandeja, o comando é **Repetir a última região**.
+
+O SnapKit faz uma nova captura do mesmo lugar da tela, com o mesmo tamanho. O que acontece em seguida segue a [sua escolha para as capturas de região](/pt/docs/how-to/customize#escolher-o-que-acontece-após-uma-captura-de-região): por padrão, a barra da anotação rápida abre sobre ela. O SnapKit lembra a última região mesmo depois de ser fechado.
+
+**Repetir** fica disponível depois da sua primeira captura de região. Se a área não estiver mais em nenhum monitor, capture uma nova.
+
+<Callout type="tip">
+Para repetir em qualquer aplicativo, ative um atalho para **Repetir a última região** em **Preferências** > **Atalhos para outros modos**.
+</Callout>
+
+## Nomear os arquivos em sequência
+
+1. Abra **Preferências** e vá até **Captura**.
+2. Em **Nome dos novos arquivos:**, digite um nome como `login-{nn}`. Os botões abaixo do campo inserem cada marcador.
+3. Confira a prévia ao lado de **Próximo:**.
+
+As próximas capturas na biblioteca são `login-01.png`, `login-02.png` e assim por diante. **Salvar…** sugere o mesmo nome. Para voltar à data e hora, selecione **Restaurar**. Para ver a lista completa, consulte [Marcadores do nome de arquivo](/pt/docs/reference/preferences#marcadores-do-nome-de-arquivo).
+
+## Capturar por script
+
+`snapkit --capture` faz uma captura de tela sem abrir nenhuma janela. Este exemplo salva uma área de 1280 pixels de largura e 720 pixels de altura, a partir do canto superior esquerdo do monitor principal:
+
+```powershell
+$snapkit = "$env:LOCALAPPDATA\Programs\SnapKit\snapkit.exe"
+& $snapkit --capture --region 0,0,1280,720 --output docs\images\login.png | Write-Output
+```
+
+O comando mostra o caminho do arquivo. `--output` substitui o arquivo que já existe, então a página que usa a imagem não muda.
+
+Para usar a área da sua última captura de região, use `--region last`. Para ver todas as opções, consulte [Capturar sem abrir uma janela](/pt/docs/reference/command-line#capturar-sem-abrir-uma-janela).
+
+## Relacionados
+
+- [Opções de linha de comando](/pt/docs/reference/command-line)
+- [Ocultar senhas e dados pessoais](/pt/docs/how-to/hide-sensitive-data)
+- [Criar um guia passo a passo para a sua documentação](/pt/docs/tutorials/step-by-step-guide)

@@ -1,6 +1,6 @@
 ---
 title: "Ocultar senhas e dados pessoais"
-description: "Cubra segredos com Ocultar dados ou uma caixa sólida, suavize detalhes de baixo risco com desfoque e retire conteúdo privado antes de compartilhar."
+description: "Cubra segredos com Ocultar dados ou uma caixa sólida, apague detalhes que distraem e retire conteúdo privado antes de compartilhar."
 ---
 
 Capturas de tela costumam mostrar mais do que você pretendia compartilhar: endereços de e-mail, nomes de clientes, tokens, URLs internas. Oculte essas informações no editor antes de copiar ou salvar a imagem.
@@ -9,9 +9,10 @@ Escolha o método adequado ao conteúdo:
 
 | Método | Resultado | Use para |
 |---|---|---|
-| [Ocultar dados](#ocultar-dados-automaticamente) | Tarjas sólidas sobre os dados sensíveis que o SnapKit encontra | Uma primeira passada em qualquer captura |
-| [Retângulo preenchido](#cobrir-uma-área-manualmente) | Uma forma sólida sobre a área que você escolher | Senhas, chaves, nomes e tudo o que o Ocultar dados não encontrou |
-| [Desfocar ou Pixelizar](#desfocar-ou-pixelizar-conteúdo-de-baixo-risco) | Texto difícil de ler | Conteúdo que você quer deixar em segundo plano, não segredos |
+| [Ocultar dados](#ocultar-dados-automaticamente) | Um desfoque forte e irreversível sobre os dados sensíveis que o SnapKit encontra | Uma primeira passada em qualquer captura |
+| [Desfocar ou Pixelizar](#cobrir-uma-área-manualmente) | Um desfoque forte ou um mosaico sobre a área que você escolher | Senhas, chaves, nomes e tudo o que o Ocultar dados não encontrou |
+| [Retângulo preenchido](#usar-uma-cor-sólida) | Uma forma sólida sobre a área que você escolher | Coberturas que o leitor precisa notar |
+| [Borracha inteligente](#apagar-um-detalhe-sem-deixar-marca) | O fundo continua sobre a área | Detalhes que distrairiam o leitor |
 | [Cortar faixa](#remover-uma-faixa-com-conteúdo-privado) | A faixa é removida da imagem | Linhas, colunas ou blocos inteiros |
 
 ## Ocultar dados automaticamente
@@ -21,12 +22,14 @@ O recurso **Ocultar dados** lê a imagem com reconhecimento de texto no seu comp
 1. Abra a captura no editor.
 2. Selecione **Ocultar dados** na barra superior.
 
-   O SnapKit coloca uma tarja preta sólida sobre cada item que encontra. A barra de status mostra quantos itens foram cobertos.
+   O SnapKit coloca um desfoque forte sobre cada item que encontra. A barra de status mostra quantos itens foram cobertos.
 
-3. Compare as tarjas com a imagem, linha por linha.
-4. Cubra o que tiver ficado de fora, como descrito na próxima seção.
+3. Confira a imagem, linha por linha.
+4. Cubra o que tiver ficado de fora. Consulte [Cobrir uma área manualmente](#cobrir-uma-área-manualmente).
 
-Cada tarja é um objeto, então você pode movê-la, redimensioná-la ou apagá-la como qualquer outra anotação. Para remover todas as tarjas de uma vez, pressione **Ctrl+Z** logo depois de usar **Ocultar dados**.
+Cada área coberta é um objeto, então você pode movê-la, redimensioná-la ou apagá-la como qualquer outra anotação. Para remover todas de uma vez, pressione **Ctrl+Z** logo depois de usar **Ocultar dados**.
+
+O SnapKit desenha o desfoque com a cor em volta do dado, não com o dado em si, então não é possível recuperar o texto original a partir da imagem copiada ou salva. Consulte [Por que uma cobertura não pode ser desfeita](/pt/docs/explanation/annotations#por-que-uma-cobertura-não-pode-ser-desfeita).
 
 <Callout type="warn">
 O reconhecimento de texto pode não perceber textos pequenos, estilizados ou com pouco contraste. O **Ocultar dados** também não procura nomes de pessoas, endereços residenciais nem URLs internas. Sempre revise a imagem antes de compartilhá-la.
@@ -34,7 +37,27 @@ O reconhecimento de texto pode não perceber textos pequenos, estilizados ou com
 
 ## Cobrir uma área manualmente
 
-Um retângulo preenchido substitui a área por uma cor sólida, então nada do original aparece na imagem copiada ou salva.
+**Desfocar** e **Pixelizar** substituem a área por um desfoque forte ou um mosaico. Assim como o **Ocultar dados**, usam apenas as cores em volta da área, então nada do original está na imagem copiada ou salva.
+
+1. No editor ou na barra da anotação rápida, selecione **Desfocar** ou **Pixelizar**.
+2. Arraste sobre a informação que você quer ocultar. Cubra o texto inteiro, com uma pequena folga em volta.
+
+<MediaFrame
+  src="/media/hide-sensitive-data.gif"
+  alt="Demonstração animada: um e-mail e um telefone sendo desfocados e outros campos de um formulário de exemplo sendo pixelizados."
+  caption="Desfocar e Pixelizar em um formulário de exemplo. Os dados mostrados são fictícios."
+  badge="GIF"
+/>
+
+<MediaFrame
+  src="/media/editor-hide-data.png"
+  alt="Editor do SnapKit com e-mail e telefone desfocados e outros campos pixelizados."
+  caption="Áreas desfocadas e pixelizadas no editor, todas ainda editáveis."
+/>
+
+### Usar uma cor sólida
+
+Um retângulo preenchido deixa claro que algo foi coberto.
 
 1. No editor, selecione **Retângulo**.
 2. Selecione **Preencher** na barra de opções.
@@ -48,32 +71,17 @@ Um retângulo preenchido substitui a área por uma cor sólida, então nada do o
 Se você estiver na anotação rápida, pressione **Ctrl+E** primeiro para continuar no editor. A barra da anotação rápida não tem **Preencher** nem **Ocultar dados**.
 
 <Callout type="warn">
-Não use a **Borracha** sobre uma cobertura. A borracha traz de volta os pixels originais, inclusive os que você ocultou.
+Não use a **Borracha** sobre uma cobertura. A borracha traz de volta os pixels originais, inclusive os que você ocultou. A **Borracha inteligente** é outra ferramenta e nunca faz isso.
 </Callout>
 
-## Desfocar ou pixelizar conteúdo de baixo risco
+## Apagar um detalhe sem deixar marca
 
-**Desfocar** e **Pixelizar** deixam o texto difícil de ler sem chamar atenção para ele. O efeito fica mais forte conforme a área aumenta.
+A **Borracha inteligente** cobre uma área e continua o fundo sobre ela. Use-a para o que polui a imagem, como um aviso de notificação ou um rótulo perdido.
 
-<MediaFrame
-  src="/media/hide-sensitive-data.gif"
-  alt="Demonstração animada: um e-mail e um telefone sendo desfocados e outros campos de um formulário de exemplo sendo pixelizados."
-  caption="Desfocar e Pixelizar reduzem o peso visual de uma área. Os dados mostrados são fictícios."
-  badge="GIF"
-/>
+1. No editor, selecione **Borracha inteligente** no grupo **Ocultar**.
+2. Arraste sobre o detalhe, começando e terminando no fundo em volta dele.
 
-1. No editor ou na barra da anotação rápida, selecione **Pixelizar** ou **Desfocar**.
-2. Arraste sobre o conteúdo que você quer deixar em segundo plano.
-
-<MediaFrame
-  src="/media/editor-hide-data.png"
-  alt="Editor do SnapKit com e-mail e telefone desfocados e outros campos pixelizados."
-  caption="Áreas desfocadas e pixelizadas no editor, todas ainda editáveis."
-/>
-
-<Callout type="warn">
-Não use **Desfocar** nem **Pixelizar** para senhas, chaves ou dados pessoais. Às vezes é possível reconstruir um texto desfocado ou pixelizado. Use uma cobertura sólida.
-</Callout>
+Ela funciona melhor sobre cores lisas, degradês e linhas retas. Sobre uma foto ou uma área cheia de detalhes, use **Desfocar**. O leitor não percebe que algo foi removido, então use uma cobertura visível quando isso for importante.
 
 ## Remover uma faixa com conteúdo privado
 

@@ -8,7 +8,8 @@ The **Preferences** icon at the right end of the top bar opens the **Preferences
 | | **Interface theme (updates colors right away):** | See [Interface themes](#interface-themes) | **Default** |
 | **Shortcuts** | **Global capture shortcut (region)** | See [Global capture shortcut](#global-capture-shortcut) | **Alt+Shift+S** |
 | | **Shortcuts for other modes** | One shortcut for each mode | Off |
-| **Capture** | **After choosing the region, annotate right there (Enter copies)** | On or off | On |
+| **Capture** | **After choosing the region:** | See [After choosing the region](#after-choosing-the-region) | **Annotate right there (Enter copies)** |
+| | **Name of new files:** | Text and [placeholders](#file-name-placeholders) | `{date}_{time}` |
 | **System** | **Closing the window keeps SnapKit in the tray** | On or off | On |
 | | **Start with Windows (in the tray)** | On or off | Off |
 | **Updates** | **Check automatically (once a day)** | On or off | Off |
@@ -25,7 +26,35 @@ Starts a region capture from any app.
 
 **Apply shortcuts** registers the new combination. If the system or another app already uses it, SnapKit keeps the previous shortcut and shows a message.
 
-**Shortcuts for other modes** follows the same rules for **Full screen**, **All screens**, **Scrolling**, **Panoramic**, **Step by step**, and **Video**.
+**Shortcuts for other modes** follows the same rules for **Full screen**, **All screens**, **Scrolling**, **Panoramic**, **Step by step**, **Video**, and **Repeat last region**.
+
+## After choosing the region
+
+This setting applies to region captures and to **Repeat**.
+
+| Option | When you release the mouse | Where the capture goes |
+|---|---|---|
+| **Annotate right there (Enter copies)** | The capture stays on the screen with the quick annotation toolbar | Clipboard and library when you press **Enter** |
+| **Capture right away (copies immediately)** | The shot is taken | Clipboard and library. Nothing opens. |
+| **Adjust the area first (opens in the editor)** | You can move and resize the area, and confirm with **Enter** | Clipboard, library, and editor |
+
+With a capture delay, the capture always opens in the editor. **Repeat** never asks you to adjust the area.
+
+## File name placeholders
+
+**Name of new files:** sets the names of new captures, recordings, and GIFs in the library, and the name that **Save…** suggests. It doesn't rename existing files.
+
+| Placeholder | Becomes | Example |
+|---|---|---|
+| `{date}` | The date | `2026-11-10` |
+| `{time}` | The time | `14-05-32` |
+| `{title}` | The title of the window that was in use, up to 60 characters | `Sign in` |
+| `{n}`, `{nn}`, `{nnn}` | The next number, with at least one, two, or three digits | `1`, `01`, `001` |
+
+- The number is one more than the highest number among the files with the same name in the folder.
+- If a name without a number is already taken, SnapKit adds `_2`, `_3`, and so on.
+- Characters that a file name can't have, such as `:` and `/`, become spaces.
+- **Reset** goes back to `{date}_{time}`.
 
 ## Start at sign-in
 
@@ -96,7 +125,8 @@ SnapKit also remembers these choices in the same file:
     "scrolling": null,
     "panoramic": null,
     "steps": null,
-    "video": null
+    "video": null,
+    "last_region": null
   },
   "delay_secs": 0,
   "include_cursor": false,
@@ -108,7 +138,9 @@ SnapKit also remembers these choices in the same file:
   "video_cursor": true,
   "video_highlight_clicks": false,
   "video_countdown": 3,
-  "quick_annotate": true,
+  "after_region": "annotate",
+  "file_name": "{date}_{time}",
+  "last_region": null,
   "styles": [],
   "theme": "Padrão",
   "language": "en",
@@ -131,7 +163,9 @@ SnapKit also remembers these choices in the same file:
 | `video_cursor` | boolean | Show the mouse pointer in recordings |
 | `video_highlight_clicks` | boolean | Highlight mouse clicks in recordings |
 | `video_countdown` | number | Countdown before a recording, in seconds: `0`, `3`, or `5` |
-| `quick_annotate` | boolean | Use quick annotation for region captures |
+| `after_region` | string | What happens after you choose the region: `annotate`, `copy`, or `adjust`. It replaces `quick_annotate`, which SnapKit still reads from older files. |
+| `file_name` | string | The name of new files, with [placeholders](#file-name-placeholders) |
+| `last_region` | array or `null` | The area of the last region capture, in screen pixels: left, top, right, and bottom |
 | `styles` | array | Saved editor styles |
 | `theme` | string | Theme identifier. The identifiers are the Portuguese names, so a choice holds in both languages: `Padrão` (Default), `Dracula`, `Nord`, `One Dark`, `Monokai`, `Gruvbox Escuro`, `Tokyo Noite`, `Catppuccin Mocha`, `Solarized Claro`. |
 | `language` | string or `null` | `pt` or `en`. `null` means "follow the system language". |

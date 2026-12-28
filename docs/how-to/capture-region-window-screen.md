@@ -14,9 +14,12 @@ Use these captures for most screenshots. They take a single shot of what's on th
 What happens next depends on [Preferences](../reference/preferences.md):
 
 - With quick annotation on (the default), the capture stays on the screen with a toolbar. Annotate it and press **Enter** to copy it. See [Annotate right on the screen](quick-annotation.md).
-- With quick annotation off, the capture opens in the editor.
+- With **Capture right away (copies immediately)**, the image is copied and kept in the library, and nothing opens.
+- With **Adjust the area first (opens in the editor)**, you can move and resize the area. Press **Enter** to capture it.
 
 A region can span several monitors. Press **Esc** at any time to cancel.
+
+To capture the same area again later, select **Repeat** in the top bar. See [Keep documentation screenshots up to date](keep-screenshots-up-to-date.md).
 
 ## Capture a window
 
@@ -28,6 +31,17 @@ SnapKit captures the whole window, without the desktop around it.
 
 > [!TIP]
 > On large windows, arrows appear over the outlined window. Select an arrow to capture the window with automatic scrolling instead. See [Capture a long page](capture-scrolling.md).
+
+## Capture part of a window
+
+On Windows, SnapKit can also outline a panel, a button, a menu, or another part of a window, so you don't have to line up the edges yourself.
+
+1. Press **Alt+Shift+S**, or select **Region**.
+2. Move the pointer over the part you want.
+3. Turn the mouse wheel forward to outline the smallest part under the pointer. Turn it back to outline a larger one, up to the whole window.
+4. Select the outlined part (single click, without dragging).
+
+The parts come from the accessibility information that each app gives Windows. Some apps describe only the window, and then the wheel has no effect. Drag over the area instead.
 
 ## Capture the whole screen
 

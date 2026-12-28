@@ -31,6 +31,10 @@ Only the debug symbol sections were removed from `libtesseract-5.dll` (`scripts/
 
 The interface embeds the **Inter** font (Regular and SemiBold, SIL Open Font License 1.1, `licenses\OFL-Inter.txt`) and falls back to egui's default fonts (Ubuntu Light, Hack, Noto Emoji, emoji-icon-font), under the Ubuntu Font Licence, MIT and OFL licenses.
 
+## Adapted code
+
+The zoom suggestions and the camera movement of the video editor (`src/motion.rs`) are adapted to Rust from [OpenScreen](https://github.com/siddharthvaddem/openscreen), copyright (c) 2025 Siddharth Vaddem, under the MIT License (`licenses\OpenScreen-LICENSE.txt`). None of its icons, images, or backgrounds are used.
+
 ## Known limitation
 
 This file was written by hand from what the project bundles; it isn't a legal audit. The list of Tesseract support libraries and Rust libraries doesn't give each item's license individually. Before a wide distribution, it's worth generating this list with a tool (for example `cargo about`) and checking each DLL.

@@ -5,6 +5,7 @@ mod i18n;
 mod audio;
 mod autostart;
 mod capture;
+mod cli;
 mod config;
 mod editor;
 mod export;
@@ -13,6 +14,8 @@ mod icons;
 #[cfg(windows)]
 mod legacy;
 mod library;
+mod motion;
+mod naming;
 mod neural;
 mod ocr;
 #[cfg(target_os = "macos")]
@@ -127,6 +130,8 @@ fn crop_from_backdrop(
 #[derive(Clone, Copy, PartialEq)]
 enum CaptureKind {
     Region,
+    /// The area of the last region capture, without choosing it again.
+    LastRegion,
     FullScreen,
     /// Every monitor in a single image.
     AllScreens,
@@ -142,13 +147,30 @@ enum CaptureKind {
     Steps,
 }
 
+/// Request to open the selection.
+struct SelectRequest {
+    kind: CaptureKind,
+    /// Title of the window that was in the foreground.
+    title: String,
+    /// Our window was visible before the capture.
+    was_on_screen: bool,
+    /// Desktop captured beforehand (Linux only).
+    backdrop: Option<SelectionBackdrop>,
+    /// Area already chosen: the selection starts in the quick annotation.
+    preset: Option<platform::PxRect>,
+}
+
 /// State shared between the interface and the capture and hotkey threads.
 struct Shared {
     /// A finished capture, waiting for the interface to pick it up.
     pending: Mutex<Option<(CaptureKind, Result<capture::Shot, String>)>>,
-    /// Request to open the selection: the mode, foreground window title, whether our window was
-    /// visible before the capture, and an optional pre-captured desktop backdrop (Linux).
-    select_request: Mutex<Option<(CaptureKind, String, bool, Option<SelectionBackdrop>)>>,
+    /// Request to open the selection.
+    select_request: Mutex<Option<SelectRequest>>,
+    /// Area of the last region capture.
+    last_region: Mutex<Option<platform::PxRect>>,
+    /// The preference for region captures is to adjust and open in the editor, so repeating one
+    /// needs nothing over the screen.
+    adjust_region: AtomicBool,
     /// True from the moment the capture is triggered until the selection ends.
     busy: AtomicBool,
     /// HWND of the main window (0 if unknown).
@@ -170,17 +192,58 @@ struct Shared {
     quit_requested: AtomicBool,
 }
 
+/// The last region, if it's still inside the screen (a monitor may be gone).
+fn usable_region(last: Option<platform::PxRect>, screen: platform::PxRect) -> Option<platform::PxRect> {
+    last.filter(|r| r.0 >= screen.0 && r.1 >= screen.1 && r.2 <= screen.2 && r.3 <= screen.3 && r.2 - r.0 >= 4 && r.3 - r.1 >= 4)
+}
+
+/// Turns whole steps of the wheel into another level of window part. Forward goes to the smallest
+/// part under the pointer; back, to the ones around it, up to the whole window (`None`). `known` is
+/// how many parts there are under the pointer.
+fn turn_wheel(wheel: &mut f32, mut level: Option<usize>, known: usize) -> Option<usize> {
+    while *wheel >= 1.0 {
+        level = Some(level.map_or(0, |l| l.min(known.saturating_sub(1)).saturating_sub(1)));
+        *wheel -= 1.0;
+    }
+    while *wheel <= -1.0 {
+        level = level.map(|l| l + 1).filter(|l| *l < known);
+        *wheel += 1.0;
+    }
+    level
+}
+
+/// The part at a level, among the ones under the pointer (from the largest to the smallest).
+fn pick_part(parts: &[platform::PxRect], level: Option<usize>) -> Option<platform::PxRect> {
+    let last = parts.len().checked_sub(1)?;
+    Some(parts[last.saturating_sub(level?)])
+}
+
 /// Triggers a capture. Full screen takes the shot right away; the other modes open the selection,
 /// which happens live, over the screen, without freezing anything.
 fn start_capture(kind: CaptureKind, shared: Arc<Shared>, ctx: egui::Context) {
     if shared.busy.swap(true, Ordering::SeqCst) {
         return;
     }
+    let preset = match kind {
+        CaptureKind::LastRegion => usable_region(*shared.last_region.lock().unwrap(), platform::virtual_screen()),
+        _ => None,
+    };
+    // With no region to repeat, choose one.
+    let kind = if kind == CaptureKind::LastRegion && preset.is_none() { CaptureKind::Region } else { kind };
+    // Repeating follows the preferences of a region capture: with a delay, or when the result opens
+    // in the editor, the shot needs nothing over the screen.
+    let direct = match kind {
+        CaptureKind::FullScreen | CaptureKind::AllScreens => true,
+        CaptureKind::LastRegion => {
+            shared.delay_secs.load(Ordering::Relaxed) > 0 || shared.adjust_region.load(Ordering::Relaxed)
+        }
+        _ => false,
+    };
     std::thread::spawn(move || {
         let hwnd = shared.hwnd;
         // Read before anything of ours takes the focus.
         let mut title = platform::foreground_window_title_except(hwnd);
-        if matches!(kind, CaptureKind::FullScreen | CaptureKind::AllScreens) {
+        if direct {
             let delay = shared.delay_secs.load(Ordering::Relaxed);
             let cursor = shared.include_cursor.load(Ordering::Relaxed);
             #[cfg(not(target_os = "linux"))]
@@ -218,8 +281,8 @@ fn start_capture(kind: CaptureKind, shared: Arc<Shared>, ctx: egui::Context) {
                     s
                 })
             } else {
-                let all = platform::virtual_screen();
-                guarded(|| capture::grab_virtual(all, cursor)).map(|image| capture::Shot {
+                let area = preset.unwrap_or_else(platform::virtual_screen);
+                guarded(|| capture::grab_virtual(area, cursor)).map(|image| capture::Shot {
                     image,
                     windows: Vec::new(),
                     title,
@@ -272,7 +335,9 @@ fn start_capture(kind: CaptureKind, shared: Arc<Shared>, ctx: egui::Context) {
                 }
             };
 
-            *shared.select_request.lock().unwrap() = Some((kind, title, was_on_screen, backdrop));
+            // From here on it's a region capture like any other, only with the area already chosen.
+            let kind = if kind == CaptureKind::LastRegion { CaptureKind::Region } else { kind };
+            *shared.select_request.lock().unwrap() = Some(SelectRequest { kind, title, was_on_screen, backdrop, preset });
             shared.window_visible.store(true, Ordering::SeqCst);
             #[cfg(not(target_os = "linux"))]
             {
@@ -334,6 +399,16 @@ struct Selecting {
     area: platform::PxRect,
     /// The layer has already been shown (the window starts invisible; see `platform::cloak`).
     revealed: bool,
+    /// Area to open in the quick annotation as soon as the layer is ready.
+    preset: Option<platform::PxRect>,
+    /// Search for the parts of the window under the pointer, started with the first turn of the
+    /// wheel.
+    parts: Option<platform::Parts>,
+    /// Which part is highlighted: 0 is the smallest one under the pointer, 1 the one around it, and
+    /// so on. `None` is the whole window.
+    part_level: Option<usize>,
+    /// Wheel movement not yet turned into a step, in lines.
+    wheel: f32,
 }
 
 /// Where the update check stands.
@@ -658,6 +733,8 @@ impl App {
         let shared = Arc::new(Shared {
             pending: Mutex::new(None),
             select_request: Mutex::new(None),
+            last_region: Mutex::new(cfg.last_region),
+            adjust_region: AtomicBool::new(cfg.after_region == config::AfterRegion::Adjust),
             busy: AtomicBool::new(false),
             hwnd,
             delay_secs: AtomicU32::new(cfg.delay_secs),
@@ -683,6 +760,9 @@ impl App {
                     }
                     tray::TrayAction::FullScreen => {
                         start_capture(CaptureKind::FullScreen, shared.clone(), ctx.clone());
+                    }
+                    tray::TrayAction::LastRegion => {
+                        start_capture(CaptureKind::LastRegion, shared.clone(), ctx.clone());
                     }
                     tray::TrayAction::Open => {
                         shared.open_requested.store(true, Ordering::SeqCst);
@@ -711,6 +791,8 @@ impl App {
         // made before the window was ever shown (started in the tray) would leave it the size of
         // every monitor.
         let normal_rect = platform::window_rect(shared.hwnd);
+        let mut library = library::Library::open(library::Library::default_dir());
+        library.name_template = cfg.file_name.clone();
         let mut app = Self {
             shared,
             hotkey_draft: cfg.hotkey.clone(),
@@ -725,7 +807,7 @@ impl App {
             tray,
             show_prefs: false,
             autostart: autostart::is_enabled(),
-            library: library::Library::open(library::Library::default_dir()),
+            library,
             writer: library::Writer::spawn(),
             current_file: None,
             saved_revision: 0,
@@ -1100,6 +1182,7 @@ impl App {
 
     fn prefs_ui(&mut self, ctx: &egui::Context) {
         let mut open = self.show_prefs;
+        let mut typing_name = false;
         let pal = theme::current_palette(ctx);
         egui::Window::new(t!("Preferências", "Preferences"))
             .open(&mut open)
@@ -1285,22 +1368,48 @@ impl App {
                         });
 
                         kit::section_card(ui, t!("Captura", "Capture"), |ui| {
-                            let mut quick = self.cfg.quick_annotate;
-                            ui.checkbox(
-                                &mut quick,
-                                t!(
-                                    "Depois de escolher a região, anotar ali mesmo (Enter copia)",
-                                    "After choosing the region, annotate right there (Enter copies)"
+                            use config::AfterRegion;
+                            ui.label(
+                                egui::RichText::new(t!("Depois de escolher a região:", "After choosing the region:"))
+                                    .size(12.0)
+                                    .color(pal.text_secondary),
+                            );
+                            let mut after = self.cfg.after_region;
+                            for (choice, label, hint) in [
+                                (
+                                    AfterRegion::Annotate,
+                                    t!("Anotar ali mesmo (Enter copia)", "Annotate right there (Enter copies)"),
+                                    t!(
+                                        "A captura fica na tela com as ferramentas. Ainda dá para mover e redimensionar a área.",
+                                        "The capture stays on the screen with the tools. You can still move and resize the area."
+                                    ),
                                 ),
-                            )
-                            .on_hover_text(t!(
-                                "Desligado, a captura de região abre direto no editor completo.",
-                                "When off, a region capture opens straight in the full editor."
-                            ));
-                            if quick != self.cfg.quick_annotate {
-                                self.cfg.quick_annotate = quick;
+                                (
+                                    AfterRegion::Copy,
+                                    t!("Tirar o print direto (copia na hora)", "Capture right away (copies immediately)"),
+                                    t!(
+                                        "Ao soltar o mouse, a captura é copiada e guardada na biblioteca. Nada abre.",
+                                        "When you release the mouse, the capture is copied and kept in the library. Nothing opens."
+                                    ),
+                                ),
+                                (
+                                    AfterRegion::Adjust,
+                                    t!("Ajustar a área antes (abre no editor)", "Adjust the area first (opens in the editor)"),
+                                    t!(
+                                        "Mova e redimensione a área e confirme com Enter.",
+                                        "Move and resize the area, and confirm with Enter."
+                                    ),
+                                ),
+                            ] {
+                                ui.radio_value(&mut after, choice, label).on_hover_text(hint);
+                            }
+                            if after != self.cfg.after_region {
+                                self.cfg.after_region = after;
+                                self.shared.adjust_region.store(after == AfterRegion::Adjust, Ordering::Relaxed);
                                 self.save_cfg();
                             }
+                            ui.add_space(4.0);
+                            typing_name = self.file_name_ui(ui);
                         });
 
                         kit::section_card(ui, t!("Sistema", "System"), |ui| {
@@ -1357,6 +1466,58 @@ impl App {
                     });
             });
         self.show_prefs = open;
+        // Used right away, but only written to disk when the typing is over.
+        if self.library.name_template != self.cfg.file_name && !(open && typing_name) {
+            self.cfg.file_name = self.library.name_template.clone();
+            self.save_cfg();
+        }
+    }
+
+    /// Template for the names of new files, with a preview. Returns whether the user is typing.
+    fn file_name_ui(&mut self, ui: &mut egui::Ui) -> bool {
+        let pal = theme::current_palette(ui.ctx());
+        ui.label(
+            egui::RichText::new(t!("Nome dos novos arquivos:", "Name of new files:")).size(12.0).color(pal.text_secondary),
+        );
+        let field = ui.add(
+            egui::TextEdit::singleline(&mut self.library.name_template)
+                .hint_text(naming::DEFAULT_TEMPLATE)
+                .desired_width(f32::INFINITY),
+        );
+        ui.horizontal_wrapped(|ui| {
+            for (label, piece) in [
+                (t!("+ Data", "+ Date"), "{date}"),
+                (t!("+ Hora", "+ Time"), "{time}"),
+                (t!("+ Título da janela", "+ Window title"), "{title}"),
+                (t!("+ Número", "+ Number"), "{nn}"),
+            ] {
+                let there = self.library.name_template.contains(piece);
+                if ui.add_enabled_ui(!there, |ui| kit::small_ghost_button(ui, None, label, false)).inner.on_hover_text(piece).clicked() {
+                    let template = &mut self.library.name_template;
+                    if !template.is_empty() && !template.ends_with(['-', '_', ' ']) {
+                        template.push('-');
+                    }
+                    template.push_str(piece);
+                }
+            }
+            if self.library.name_template != naming::DEFAULT_TEMPLATE
+                && kit::small_ghost_button(ui, Some(Icon::Refresh), t!("Restaurar", "Reset"), false).clicked()
+            {
+                self.library.name_template = naming::DEFAULT_TEMPLATE.to_owned();
+            }
+        });
+        let example = self.library.reserve_name(platform::local_time(), t!("Título da janela", "Window title"), "png");
+        ui.label(egui::RichText::new(tf!("Próximo: {example}", "Next: {example}")).size(12.0).color(pal.text_muted));
+        field.has_focus()
+    }
+
+    /// Keeps the area of a region capture, to be able to repeat it.
+    fn remember_region(&mut self, area: platform::PxRect) {
+        *self.shared.last_region.lock().unwrap() = Some(area);
+        if self.cfg.last_region != Some(area) {
+            self.cfg.last_region = Some(area);
+            self.save_cfg();
+        }
     }
 
     /// Recognizes the text in the image in the background; the result arrives through
@@ -1492,8 +1653,8 @@ impl App {
                 if let Some(ed) = &mut self.editor {
                     let n = ed.apply_redactions(&boxes);
                     self.status = tf!(
-                        "{n} dados sensíveis ocultados (use Desfazer ou ajuste as tarjas).",
-                        "{n} sensitive items redacted (use Undo or adjust the bars)."
+                        "{n} dados sensíveis ocultados (use Desfazer ou ajuste cada área).",
+                        "{n} sensitive items redacted (use Undo or adjust each area)."
                     );
                 }
             }
@@ -3094,7 +3255,8 @@ impl App {
 
         if start_now {
             let now = platform::local_time();
-            let file = self.library.reserve_name(now, "mp4");
+            let title = self.video.as_ref().map_or("", |v| v.title.as_str());
+            let file = self.library.reserve_name(now, title, "mp4");
             let stem = file.strip_suffix(".mp4").unwrap_or(&file);
             let options = record::Options {
                 system_audio: !as_gif && system_audio,
@@ -3103,6 +3265,7 @@ impl App {
                 quality: self.cfg.video_quality,
                 draw_mouse: self.cfg.video_cursor,
                 highlight_clicks: self.cfg.video_highlight_clicks,
+                track_pointer: !as_gif,
             };
             match record::Session::start(rect, options, self.library.dir(), stem) {
                 Ok(session) => {
@@ -3291,7 +3454,7 @@ impl App {
             video_editor::VideoAction::SaveClipToLibrary { opts } => {
                 let Some(ve) = &self.video_editor else { return };
                 let src = ve.path().to_path_buf();
-                let file = self.library.reserve_name(platform::local_time(), "mp4");
+                let file = self.library.reserve_name(platform::local_time(), &base_title, "mp4");
                 let out = self.library.path(&file);
                 let title = if base_title.is_empty() {
                     t!("Trecho de vídeo", "Video clip").to_owned()
@@ -3302,7 +3465,9 @@ impl App {
                     ctx,
                     t!("Salvando trecho na biblioteca", "Saving clip to library"),
                     move || {
-                        let pure_trim = (opts.speed - 1.0).abs() < 0.01
+                        let track = record::edited_track(&src, &opts);
+                        let pure_trim = opts.effects.is_empty()
+                            && (opts.speed - 1.0).abs() < 0.01
                             && !opts.mute
                             && opts.crop.is_none()
                             && opts.max_width == 0
@@ -3318,7 +3483,10 @@ impl App {
                         } else {
                             record::edit_video(&src, &opts, &out)
                         };
-                        res.map(|p| VideoJobDone::SavedClip { title, path: p })
+                        res.map(|p| {
+                            track.save(&p);
+                            VideoJobDone::SavedClip { title, path: p }
+                        })
                     },
                 );
             }
@@ -3338,15 +3506,18 @@ impl App {
                     ctx,
                     t!("Aplicando edições no vídeo", "Applying edits to video"),
                     move || {
-                        record::edit_video(&src, &opts, &src)
-                            .map(|p| VideoJobDone::Overwritten { file, path: p })
+                        let track = record::edited_track(&src, &opts);
+                        record::edit_video(&src, &opts, &src).map(|p| {
+                            track.save(&p);
+                            VideoJobDone::Overwritten { file, path: p }
+                        })
                     },
                 );
             }
-            video_editor::VideoAction::ExportGifToLibrary { opts } => {
+            video_editor::VideoAction::ExportGifToLibrary { opts, edit } => {
                 let Some(ve) = &self.video_editor else { return };
                 let src = ve.path().to_path_buf();
-                let file = self.library.reserve_name(platform::local_time(), "gif");
+                let file = self.library.reserve_name(platform::local_time(), &base_title, "gif");
                 let out = self.library.path(&file);
                 let title = if base_title.is_empty() {
                     "GIF".to_owned()
@@ -3357,7 +3528,7 @@ impl App {
                     ctx,
                     t!("Criando GIF na biblioteca", "Creating GIF in library"),
                     move || {
-                        record::to_gif_at(&src, &opts, &out).map(|p| VideoJobDone::SavedGif {
+                        record::to_edited_gif(&src, &opts, edit.as_ref(), &out).map(|p| VideoJobDone::SavedGif {
                             file,
                             title,
                             path: p,
@@ -3903,6 +4074,9 @@ impl App {
         let Some(sel) = self.selecting.as_mut() else { return };
         let title = sel.title.clone();
         let Some(quick) = sel.quick.take() else { return };
+        if !matches!(action, QuickAction::Cancel) {
+            self.remember_region(px_rect);
+        }
         match action {
             QuickAction::Cancel => {
                 self.status = t!("Captura cancelada.", "Capture canceled.").to_owned();
@@ -4108,6 +4282,24 @@ impl App {
             self.quick_ui(ui);
             return;
         }
+        // Turning the wheel goes from the window under the pointer to its parts.
+        let turned = ctx.input(|i| {
+            let lines = |e: &egui::Event| match e {
+                egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta, .. } => delta.y / 40.0,
+                egui::Event::MouseWheel { delta, .. } => delta.y,
+                _ => 0.0,
+            };
+            i.events.iter().map(lines).sum::<f32>()
+        });
+        if let Some(sel) = &mut self.selecting
+            && platform::Parts::AVAILABLE
+            && sel.drawn.is_none()
+        {
+            sel.wheel += turned;
+            if sel.wheel >= 1.0 && sel.parts.is_none() {
+                sel.parts = Some(platform::Parts::new(hwnd));
+            }
+        }
         // While a button is pressed, remember where the press started.
         if let Some(sel) = &mut self.selecting
             && let Some(origin) = ctx.input(|i| i.pointer.press_origin())
@@ -4156,6 +4348,19 @@ impl App {
             )
         };
 
+        // Repeating the last region: there's nothing to choose. The direct shot doesn't even need
+        // the layer to appear.
+        let after_region = self.cfg.after_region;
+        if let Some(area) = sel.preset.filter(|_| covering && after_region == config::AfterRegion::Copy) {
+            self.capture_and_leave(&ctx, area, title);
+            return;
+        }
+        if let Some(area) = sel.preset.filter(|_| covering && sel.revealed) {
+            let at = px_to_screen(area);
+            self.open_quick(&ctx, area, at);
+            return;
+        }
+
         let pointer = ctx.pointer_latest_pos();
         let press_origin = ctx.input(|i| i.pointer.press_origin());
         let mut drawn = sel.drawn;
@@ -4171,21 +4376,20 @@ impl App {
             _ => None,
         };
         // Drag released: the region stays armed for adjustment instead of being captured right
-        // away. In region mode, it goes straight into quick annotation: a single step, with the
-        // arrows at hand.
+        // away. In region mode, it depends on the preference: straight into quick annotation (a
+        // single step, with the arrows at hand), the shot right away, or the adjustment too.
         let mut quick_now = None;
         if response.drag_stopped()
             && drawn.is_none()
             && let Some(r) = drag_rect.filter(|r| r.width() >= 4.0 && r.height() >= 4.0)
         {
-            if kind == CaptureKind::Region
-                && self.cfg.quick_annotate
-                && self.shared.delay_secs.load(Ordering::Relaxed) == 0
-            {
+            let delay = self.shared.delay_secs.load(Ordering::Relaxed);
+            if kind == CaptureKind::Region && after_region == config::AfterRegion::Annotate && delay == 0 {
                 quick_now = Some(r);
             } else {
                 drawn = Some(r);
                 adjust = None;
+                confirm = kind == CaptureKind::Region && after_region == config::AfterRegion::Copy;
             }
         }
         // A new drag outside the armed region: back to drawing over it.
@@ -4196,18 +4400,18 @@ impl App {
             drawn = None;
             adjust = None;
         }
-        // No armed region: highlights the window under the cursor.
-        let hovered_window = if drawn.is_none() {
-            match (drag_rect, pointer) {
-                (None, Some(p)) => {
-                    let (x, y) = to_px(p);
-                    capture::window_at(&sel.windows, x as f32, y as f32).map(|w| px_to_screen(w).intersect(rect))
-                }
-                _ => None,
-            }
-        } else {
-            None
-        };
+        // No armed region: highlights the window under the cursor, or the part of it chosen with the
+        // wheel.
+        let (mut wheel, mut part_level) = (sel.wheel, sel.part_level);
+        let hovered = pointer.filter(|_| drawn.is_none() && drag_rect.is_none()).map(to_px).and_then(|p| {
+            let window = capture::window_at(&sel.windows, p.0 as f32, p.1 as f32)?;
+            let parts = sel.parts.as_ref().map_or_else(Vec::new, |finder| finder.at(window, p));
+            Some((window, parts))
+        });
+        let known_parts = hovered.as_ref().map_or(0, |(_, parts)| parts.len());
+        part_level = turn_wheel(&mut wheel, part_level, known_parts);
+        let part = hovered.as_ref().and_then(|(_, parts)| pick_part(parts, part_level));
+        let hovered_window = hovered.map(|(window, _)| px_to_screen(part.unwrap_or(window)).intersect(rect));
 
         // Automatic scrolling arrows over the highlighted window (region mode only).
         let arrows: Vec<(scroll::Direction, Rect)> = match hovered_window {
@@ -4327,6 +4531,14 @@ impl App {
                         Some(scroll::Direction::Vertical) => t!("Capturar com rolagem vertical", "Capture with vertical scrolling").to_owned(),
                         Some(scroll::Direction::Horizontal) => t!("Capturar com rolagem horizontal", "Capture with horizontal scrolling").to_owned(),
                         Some(scroll::Direction::Both) => t!("Capturar com rolagem nos dois sentidos", "Capture scrolling both ways").to_owned(),
+                        None if part.is_some() => tf!(
+                            "{size}  •  clique captura esta parte, a roda do mouse aumenta ou diminui",
+                            "{size}  •  click captures this part, the mouse wheel makes it larger or smaller"
+                        ),
+                        None if platform::Parts::AVAILABLE => tf!(
+                            "{size}  •  clique captura a janela, a roda do mouse escolhe uma parte dela",
+                            "{size}  •  click captures the window, the mouse wheel picks a part of it"
+                        ),
                         None if arrows.is_empty() => tf!(
                             "{size}  •  clique captura esta janela, arraste escolhe uma região",
                             "{size}  •  click captures this window, drag picks a region"
@@ -4546,6 +4758,8 @@ impl App {
         if let Some(sel) = &mut self.selecting {
             sel.drawn = drawn;
             sel.adjust = adjust;
+            sel.wheel = wheel;
+            sel.part_level = part_level;
             if confirm {
                 sel.drag_origin = None;
             }
@@ -4555,32 +4769,13 @@ impl App {
         // single step.
         if let Some(area) = quick_now {
             let (a, b) = (to_px(area.min), to_px(area.max));
-            let cursor = self.shared.include_cursor.load(Ordering::Relaxed);
-            let grabbed = match self.selecting.as_ref().and_then(|s| s.backdrop.as_ref()) {
-                Some((img, bounds)) => crop_from_backdrop(img, *bounds, (a.0, a.1, b.0, b.1)),
-                None => capture::grab_virtual((a.0, a.1, b.0, b.1), cursor),
-            };
-            match grabbed {
-                Ok(image) => {
-                    let editor = editor::Editor::new(&ctx, image, self.accent());
-                    if let Some(sel) = &mut self.selecting {
-                        sel.quick = Some(Quick { area: px_to_screen((a.0, a.1, b.0, b.1)), editor, adjust: None, overlay: None });
-                        sel.drag_origin = None;
-                        sel.drawn = None;
-                        sel.adjust = None;
-                    }
-                    ctx.request_repaint();
-                    return;
-                }
-                Err(e) => {
-                    self.status = e;
-                    self.dismiss_selection(&ctx);
-                    return;
-                }
-            }
+            let area = (a.0, a.1, b.0, b.1);
+            let at = px_to_screen(area);
+            self.open_quick(&ctx, area, at);
+            return;
         }
 
-        // With no armed region, a click captures the whole window, as before.
+        // With no armed region, a click captures the highlighted window, or the part of it.
         let chosen = if confirm {
             Some(drawn)
         } else if response.clicked() && drawn.is_none() {
@@ -4600,7 +4795,6 @@ impl App {
             // the arrow.
             let arrow = if response.clicked() { hovered_arrow } else { None };
             let delay = self.shared.delay_secs.load(Ordering::Relaxed);
-            let cursor = self.shared.include_cursor.load(Ordering::Relaxed);
             match screen_rect {
                 None => {
                     self.end_selection(&ctx);
@@ -4627,40 +4821,80 @@ impl App {
                     self.end_selection(&ctx);
                     self.start_video(r, kind == CaptureKind::Gif, title);
                 }
+                Some(r) if delay == 0 && kind == CaptureKind::Region && after_region == config::AfterRegion::Annotate => {
+                    // Quick annotation: the capture stays where it was, ready for arrows.
+                    let at = px_to_screen(r);
+                    self.open_quick(&ctx, r, at);
+                }
+                Some(r) if delay == 0 && kind == CaptureKind::Region && after_region == config::AfterRegion::Copy => {
+                    self.capture_and_leave(&ctx, r, title);
+                }
                 Some(r) if delay == 0 => {
-                    // Takes the shot right away: our layer still covers the screen, but doesn't
-                    // show in captures.
-                    let grabbed = match self.selecting.as_ref().and_then(|s| s.backdrop.as_ref()) {
-                        Some((img, bounds)) => crop_from_backdrop(img, *bounds, r),
-                        None => capture::grab_virtual(r, cursor),
-                    };
+                    let grabbed = self.grab_selection(r);
+                    self.remember_region(r);
+                    self.end_selection(&ctx);
+                    self.settle_window(false);
                     match grabbed {
-                        Ok(image) if kind == CaptureKind::Region && self.cfg.quick_annotate => {
-                            // Quick annotation: the capture stays where it was, ready for arrows.
-                            let editor = editor::Editor::new(&ctx, image, self.accent());
-                            if let Some(s) = &mut self.selecting {
-                                s.quick = Some(Quick { area: px_to_screen(r), editor, adjust: None, overlay: None });
-                                s.drag_origin = None;
-                                s.drawn = None;
-                                s.adjust = None;
-                            }
-                        }
-                        Ok(image) => {
-                            self.end_selection(&ctx);
-                            self.settle_window(false);
-                            self.set_captured(&ctx, image, title);
-                        }
-                        Err(e) => {
-                            self.end_selection(&ctx);
-                            self.settle_window(false);
-                            self.status = e;
-                        }
+                        Ok(image) => self.set_captured(&ctx, image, title),
+                        Err(e) => self.status = e,
                     }
                 }
                 Some(r) => {
+                    let cursor = self.shared.include_cursor.load(Ordering::Relaxed);
+                    self.remember_region(r);
                     self.end_selection(&ctx);
                     self.capture_after_delay(&ctx, r, title, delay, cursor);
                 }
+            }
+        }
+    }
+
+    /// Takes the shot of `area`, copies it, keeps it in the library and gets out of the way, like
+    /// copying from the quick annotation.
+    fn capture_and_leave(&mut self, ctx: &egui::Context, area: platform::PxRect, title: String) {
+        match self.grab_selection(area) {
+            Ok(image) => {
+                self.remember_region(area);
+                self.set_captured(ctx, image, title);
+                if let Some(sel) = &mut self.selecting {
+                    sel.was_on_screen = false;
+                    // The window stays invisible until it's put away, without flashing in between.
+                    sel.revealed = true;
+                }
+            }
+            // The window comes back if it was open, to show what went wrong.
+            Err(e) => self.status = e,
+        }
+        self.dismiss_selection(ctx);
+    }
+
+    /// Photographs an area while the selection is open: our layer covers the screen, but doesn't show
+    /// in captures.
+    fn grab_selection(&self, area: platform::PxRect) -> Result<RgbaImage, String> {
+        match self.selecting.as_ref().and_then(|s| s.backdrop.as_ref()) {
+            Some((img, bounds)) => crop_from_backdrop(img, *bounds, area),
+            None => capture::grab_virtual(area, self.shared.include_cursor.load(Ordering::Relaxed)),
+        }
+    }
+
+    /// Captures the area (in screen pixels) and opens the quick annotation over it, at `at` in the
+    /// interface.
+    fn open_quick(&mut self, ctx: &egui::Context, area: platform::PxRect, at: Rect) {
+        match self.grab_selection(area) {
+            Ok(image) => {
+                let editor = editor::Editor::new(ctx, image, self.accent());
+                if let Some(sel) = &mut self.selecting {
+                    sel.quick = Some(Quick { area: at, editor, adjust: None, overlay: None });
+                    sel.preset = None;
+                    sel.drag_origin = None;
+                    sel.drawn = None;
+                    sel.adjust = None;
+                }
+                ctx.request_repaint();
+            }
+            Err(e) => {
+                self.status = e;
+                self.dismiss_selection(ctx);
             }
         }
     }
@@ -4669,6 +4903,25 @@ impl App {
         match self.cfg.mode_hotkeys.get(mode) {
             Some(hk) => format!("{base} ({})", hk.label()),
             None => base.to_owned(),
+        }
+    }
+
+    /// Button that repeats the last region, disabled while there is none.
+    fn repeat_button(&self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let area = usable_region(self.cfg.last_region, platform::virtual_screen());
+        let label = self.button_with_shortcut(t!("Repetir", "Repeat"), config::CaptureShortcutMode::LastRegion);
+        let hint = match area {
+            Some((x0, y0, x1, y1)) => tf!(
+                "Captura de novo a última região, no mesmo lugar ({}×{} px).",
+                "Captures the last region again, in the same place ({}×{} px).",
+                x1 - x0,
+                y1 - y0
+            ),
+            None => t!("Capture uma região primeiro.", "Capture a region first.").to_owned(),
+        };
+        let button = ui.add_enabled_ui(area.is_some(), |ui| kit::ghost_button(ui, Some(Icon::Refresh), &label, false)).inner;
+        if button.on_hover_text(&hint).on_disabled_hover_text(&hint).clicked() {
+            start_capture(CaptureKind::LastRegion, self.shared.clone(), ctx.clone());
         }
     }
 
@@ -4696,6 +4949,7 @@ impl App {
                             {
                                 start_capture(CaptureKind::Region, self.shared.clone(), ctx.clone());
                             }
+                            self.repeat_button(ui, &ctx);
                             let fs_label = self.button_with_shortcut(
                                 t!("Tela cheia", "Full screen"),
                                 config::CaptureShortcutMode::FullScreen,
@@ -4892,8 +5146,8 @@ impl App {
                                         })
                                         .inner
                                         .on_hover_text(t!(
-                                            "Detecta e-mails, senhas, chaves, CPFs, cartões e telefones com OCR local e os cobre com tarjas pretas.",
-                                            "Detects emails, passwords, keys, IDs, cards, and phones with local OCR and covers them with black bars."
+                                            "Detecta e-mails, senhas, chaves, CPFs, cartões e telefones com OCR local e os cobre com um desfoque forte.",
+                                            "Detects emails, passwords, keys, IDs, cards, and phones with local OCR and covers them with a strong blur."
                                         ))
                                         .clicked()
                                         && let Some(e) = &mut self.editor
@@ -4964,7 +5218,7 @@ impl App {
                                         && let Some(e) = &mut self.editor
                                     {
                                         e.commit_pending_text();
-                                        self.status = export::save_capture_dialog(e.image());
+                                        self.status = export::save_capture_dialog(e.image(), self.current_file.as_deref());
                                     }
                                     if ui
                                         .add_enabled_ui(has_capture, |ui| {
@@ -5141,7 +5395,7 @@ impl App {
             });
             if save_sc {
                 e.commit_pending_text();
-                self.status = export::save_capture_dialog(e.image());
+                self.status = export::save_capture_dialog(e.image(), self.current_file.as_deref());
             } else if copy_sc {
                 e.commit_pending_text();
                 self.status = match copy_to_clipboard(e.image()) {
@@ -5487,7 +5741,8 @@ impl eframe::App for App {
             self.status = tf!("Não foi possível salvar na biblioteca: {e}", "Could not save to the library: {e}");
         }
         self.update_logic(ctx);
-        if let Some((kind, title, was_on_screen, backdrop)) = self.shared.select_request.lock().unwrap().take() {
+        let request = self.shared.select_request.lock().unwrap().take();
+        if let Some(SelectRequest { kind, title, was_on_screen, backdrop, preset }) = request {
             let hwnd = self.shared.hwnd;
             let windows = platform::visible_windows(hwnd);
             let backdrop_tex = backdrop.as_ref().map(|(img, _)| {
@@ -5515,6 +5770,10 @@ impl eframe::App for App {
                 ready_frames: 0,
                 area: platform::selection_area(),
                 revealed: false,
+                preset,
+                parts: None,
+                part_level: None,
+                wheel: 0.0,
             });
             self.hide_after_start = 0;
             self.restore_frames = 0;
@@ -5632,7 +5891,7 @@ impl eframe::App for App {
                 self.save_requested = false;
                 if let Some(e) = &mut self.editor {
                     e.commit_pending_text();
-                    self.status = export::save_capture_dialog(e.image());
+                    self.status = export::save_capture_dialog(e.image(), self.current_file.as_deref());
                 }
             }
             self.home_ui(ui);
@@ -5732,7 +5991,8 @@ fn write_editor(library: &library::Library, writer: &library::Writer, editor: &e
     writer.save_with_layers(library.path(file), library.thumb_path(file), editor.image().clone(), layers);
 }
 
-const ALL_SHORTCUT_MODES: [config::CaptureShortcutMode; 6] = [
+const ALL_SHORTCUT_MODES: [config::CaptureShortcutMode; 7] = [
+    config::CaptureShortcutMode::LastRegion,
     config::CaptureShortcutMode::FullScreen,
     config::CaptureShortcutMode::AllScreens,
     config::CaptureShortcutMode::Scrolling,
@@ -5749,6 +6009,7 @@ fn capture_kind_for_mode(mode: config::CaptureShortcutMode) -> CaptureKind {
         config::CaptureShortcutMode::Panoramic => CaptureKind::Panoramic,
         config::CaptureShortcutMode::Steps => CaptureKind::Steps,
         config::CaptureShortcutMode::Video => CaptureKind::Video,
+        config::CaptureShortcutMode::LastRegion => CaptureKind::LastRegion,
     }
 }
 
@@ -5760,6 +6021,7 @@ fn mode_hotkey_label(mode: config::CaptureShortcutMode) -> &'static str {
         config::CaptureShortcutMode::Panoramic => t!("Panorâmica", "Panoramic"),
         config::CaptureShortcutMode::Steps => t!("Passo a passo", "Step by step"),
         config::CaptureShortcutMode::Video => t!("Vídeo", "Video"),
+        config::CaptureShortcutMode::LastRegion => t!("Repetir a última região", "Repeat last region"),
     }
 }
 
@@ -5885,7 +6147,12 @@ fn main() -> eframe::Result {
     platform::enable_per_monitor_dpi();
     // Self-test mode: `snapkit --self-check` or `snapkit --test-capture output.png`.
     let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|a| a == cli::CAPTURE_ARG) {
+        platform::attach_console();
+        std::process::exit(cli::run(&args[1..]));
+    }
     if args.iter().any(|a| a == "--self-check") {
+        platform::attach_console();
         run_self_check();
         return Ok(());
     }
@@ -6177,6 +6444,39 @@ mod tests {
         let clamped = sample_backdrop_pixels(&img, (0, 0, 4, 4), -2, -2, 3, 3).unwrap();
         assert_eq!(clamped.len(), 9);
         assert!(sample_backdrop_pixels(&img, (0, 0, 4, 4), 0, 0, 0, 3).is_none());
+    }
+
+    #[test]
+    fn the_wheel_goes_through_the_parts_of_a_window() {
+        let parts = [(0, 40, 800, 600), (0, 40, 200, 600), (10, 50, 190, 80)];
+        let turn = |level, lines: f32| turn_wheel(&mut { lines }, level, parts.len());
+        assert_eq!(pick_part(&parts, None), None);
+        assert_eq!(turn(None, 1.0), Some(0));
+        assert_eq!(pick_part(&parts, Some(0)), Some(parts[2]), "straight to the smallest");
+        assert_eq!(turn(Some(0), 1.0), Some(0));
+        assert_eq!(turn(Some(0), -1.0), Some(1));
+        assert_eq!(turn(Some(0), -2.0), Some(2));
+        assert_eq!(turn(Some(2), -1.0), None, "back to the window");
+        assert_eq!(turn(None, -3.0), None);
+        // The pointer moved somewhere with fewer parts, or nothing was found yet.
+        assert_eq!(pick_part(&parts[..1], Some(2)), Some(parts[0]));
+        assert_eq!(pick_part(&[], Some(0)), None);
+        assert_eq!(turn_wheel(&mut 1.0, Some(7), 2), Some(0));
+        // Touchpads turn it a little at a time.
+        let mut wheel = 0.6;
+        assert_eq!(turn_wheel(&mut wheel, None, 3), None);
+        wheel += 0.6;
+        assert_eq!(turn_wheel(&mut wheel, None, 3), Some(0));
+        assert!((wheel - 0.2).abs() < 1e-5);
+    }
+
+    #[test]
+    fn the_last_region_must_still_be_on_the_screen() {
+        let screen = (-1920, 0, 1920, 1080);
+        assert_eq!(usable_region(Some((-100, 10, 100, 60)), screen), Some((-100, 10, 100, 60)));
+        assert_eq!(usable_region(Some((-100, 10, 100, 60)), (0, 0, 1920, 1080)), None, "that monitor is gone");
+        assert_eq!(usable_region(Some((5, 5, 7, 90)), screen), None);
+        assert_eq!(usable_region(None, screen), None);
     }
 
     #[test]

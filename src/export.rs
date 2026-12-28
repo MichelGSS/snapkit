@@ -285,14 +285,16 @@ pub fn save_image_any(img: &RgbaImage, path: &Path) -> Result<(), String> {
 }
 
 /// Prompts the user to save `img` as PNG, JPEG, WebP, PDF, or BMP and returns the status message.
-pub fn save_capture_dialog(img: &RgbaImage) -> String {
+/// Suggests the name the capture has in the library.
+pub fn save_capture_dialog(img: &RgbaImage, library_file: Option<&str>) -> String {
+    let stem = library_file.and_then(|f| Path::new(f).file_stem()?.to_str());
     let Some(path) = rfd::FileDialog::new()
         .add_filter(t!("Imagem PNG", "PNG image"), &["png"])
         .add_filter(t!("Imagem JPEG", "JPEG image"), &["jpg", "jpeg"])
         .add_filter(t!("Imagem WebP", "WebP image"), &["webp"])
         .add_filter(t!("Documento PDF", "PDF document"), &["pdf"])
         .add_filter(t!("Imagem BMP", "BMP image"), &["bmp"])
-        .set_file_name(t!("captura.png", "capture.png"))
+        .set_file_name(format!("{}.png", stem.unwrap_or(t!("captura", "capture"))))
         .save_file()
     else {
         return t!("Salvamento cancelado.", "Save canceled.").to_owned();

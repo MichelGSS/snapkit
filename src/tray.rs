@@ -13,12 +13,14 @@ use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, 
 pub enum TrayAction {
     Region,
     FullScreen,
+    LastRegion,
     Open,
     Quit,
 }
 
 const ID_REGION: &str = "region";
 const ID_FULL: &str = "full";
+const ID_LAST: &str = "last";
 const ID_OPEN: &str = "open";
 const ID_QUIT: &str = "quit";
 
@@ -229,6 +231,7 @@ pub struct Tray {
     _icon: TrayIcon,
     region: MenuItem,
     full: MenuItem,
+    last: MenuItem,
     open: MenuItem,
     quit: MenuItem,
 }
@@ -252,6 +255,7 @@ struct GtkTrayState {
     _icon: TrayIcon,
     region: MenuItem,
     full: MenuItem,
+    last: MenuItem,
     open: MenuItem,
     quit: MenuItem,
 }
@@ -272,12 +276,14 @@ impl Tray {
             tf!("Capturar região\t{hotkey_label}", "Capture region\t{hotkey_label}")
         };
         let full_text = t!("Capturar tela cheia", "Capture full screen").to_owned();
+        let last_text = t!("Repetir a última região", "Repeat last region").to_owned();
         let open_text = t!("Abrir SnapKit", "Open SnapKit").to_owned();
         let quit_text = t!("Sair", "Quit").to_owned();
         #[cfg(not(target_os = "linux"))]
         {
             self.region.set_text(region_text);
             self.full.set_text(full_text);
+            self.last.set_text(last_text);
             self.open.set_text(open_text);
             self.quit.set_text(quit_text);
         }
@@ -288,6 +294,7 @@ impl Tray {
                     if let Some(state) = cell.borrow().as_ref() {
                         state.region.set_text(region_text);
                         state.full.set_text(full_text);
+                        state.last.set_text(last_text);
                         state.open.set_text(open_text);
                         state.quit.set_text(quit_text);
                     }
@@ -309,11 +316,13 @@ pub fn build(
         let menu = Menu::new();
         let region = MenuItem::with_id(ID_REGION, "", true, None);
         let full = MenuItem::with_id(ID_FULL, "", true, None);
+        let last = MenuItem::with_id(ID_LAST, "", true, None);
         let open = MenuItem::with_id(ID_OPEN, "", true, None);
         let quit = MenuItem::with_id(ID_QUIT, "", true, None);
         menu.append_items(&[
             &region,
             &full,
+            &last,
             &PredefinedMenuItem::separator(),
             &open,
             &PredefinedMenuItem::separator(),
@@ -329,7 +338,7 @@ pub fn build(
             .with_icon(icon)
             .build()
             .map_err(|e| e.to_string())?;
-        Tray { _icon: icon, region, full, open, quit }
+        Tray { _icon: icon, region, full, last, open, quit }
     };
 
     #[cfg(target_os = "linux")]
@@ -340,11 +349,13 @@ pub fn build(
                 let menu = Menu::new();
                 let region = MenuItem::with_id(ID_REGION, "", true, None);
                 let full = MenuItem::with_id(ID_FULL, "", true, None);
+                let last = MenuItem::with_id(ID_LAST, "", true, None);
                 let open = MenuItem::with_id(ID_OPEN, "", true, None);
                 let quit = MenuItem::with_id(ID_QUIT, "", true, None);
                 menu.append_items(&[
                     &region,
                     &full,
+                    &last,
                     &PredefinedMenuItem::separator(),
                     &open,
                     &PredefinedMenuItem::separator(),
@@ -360,7 +371,7 @@ pub fn build(
                     .with_icon(icon)
                     .build()
                     .map_err(|e| e.to_string())?;
-                Ok(GtkTrayState { _icon: icon, region, full, open, quit })
+                Ok(GtkTrayState { _icon: icon, region, full, last, open, quit })
             })();
             match res {
                 Ok(state) => {
@@ -407,6 +418,7 @@ fn action_for_menu_id(id: &str) -> Option<TrayAction> {
     match id {
         ID_REGION => Some(TrayAction::Region),
         ID_FULL => Some(TrayAction::FullScreen),
+        ID_LAST => Some(TrayAction::LastRegion),
         ID_OPEN => Some(TrayAction::Open),
         ID_QUIT => Some(TrayAction::Quit),
         _ => None,

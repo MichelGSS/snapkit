@@ -25,6 +25,7 @@ O SnapKit mantém tudo no seu computador, em arquivos e pastas comuns que você 
         <File name="2026-11-10_14-05-32.base.png" />
         <File name="2026-11-10_14-05-32.snap.json" />
         <File name="2026-11-10_14-10-03.mp4" />
+        <File name="2026-11-10_14-10-03.cursor.json" />
         <File name="2026-11-10_14-13-05.gif" />
       </Folder>
     </Files>
@@ -42,6 +43,7 @@ O SnapKit mantém tudo no seu computador, em arquivos e pastas comuns que você 
         <File name="2026-11-10_14-05-32.base.png" />
         <File name="2026-11-10_14-05-32.snap.json" />
         <File name="2026-11-10_14-10-03.mp4" />
+        <File name="2026-11-10_14-10-03.cursor.json" />
         <File name="2026-11-10_14-13-05.gif" />
       </Folder>
     </Files>
@@ -59,6 +61,7 @@ O SnapKit mantém tudo no seu computador, em arquivos e pastas comuns que você 
         <File name="2026-11-10_14-05-32.base.png" />
         <File name="2026-11-10_14-05-32.snap.json" />
         <File name="2026-11-10_14-10-03.mp4" />
+        <File name="2026-11-10_14-10-03.cursor.json" />
         <File name="2026-11-10_14-13-05.gif" />
       </Folder>
     </Files>
@@ -75,6 +78,7 @@ Se uma versão antiga salvou gravações em uma pasta `SnapKit` dentro da sua pa
 | `<name>.base.png` | A captura original, sem anotações, coberturas, recortes ou cortes. Existe apenas para capturas que você anotou ou editou. |
 | `<name>.snap.json` | As anotações dessa captura, para que continuem editáveis. Existe junto com o `.base.png`. |
 | `<name>.mp4`, `<name>.gif` | Gravações, trechos e GIFs |
+| `<name>.cursor.json` | Onde o cursor estava e onde você clicou durante essa gravação, dentro da área gravada. O editor de vídeo usa esse arquivo para sugerir zooms e destacar cliques. Você pode excluí-lo; o vídeo continua como está. |
 | `.miniaturas` | Miniaturas |
 | `index.json` | Títulos, datas, tamanhos, etiquetas e favoritos |
 
@@ -83,6 +87,8 @@ Um arquivo `.base.png` mostra tudo o que você cobriu ou removeu no editor. Se v
 </Callout>
 
 ## Nomes dos arquivos
+
+Estes são os nomes padrão. Você pode mudá-los nas [Preferências](/pt/docs/reference/preferences#marcadores-do-nome-de-arquivo).
 
 | Arquivo | Padrão do nome | Exemplo |
 |---|---|---|
@@ -101,7 +107,7 @@ Copie a pasta `SnapKit` inteira, que fica na sua pasta Imagens, incluindo a past
 Ao iniciar, o SnapKit compara o índice com a pasta:
 
 - As capturas cujo arquivo não existe mais são removidas da lista.
-- Os arquivos PNG, MP4 e GIF com nome de captura, como `2026-11-10_14-05-32.png`, são adicionados à lista. Arquivos com outros nomes são ignorados.
+- Os arquivos PNG, MP4 e GIF com nome de captura, como `2026-11-10_14-05-32.png`, são adicionados à lista. Arquivos com outro nome definido por você nas Preferências também são adicionados, desde que a miniatura deles ainda esteja em `.miniaturas`. Os demais são ignorados.
 - Um índice que não pode ser lido é mantido como `index.json.bad`, e o SnapKit cria um novo.
 
 ## Remover tudo

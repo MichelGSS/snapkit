@@ -1,22 +1,23 @@
 //! Screen video recording, done by the FFmpeg bundled with the program (`ffmpeg` folder next to the
 //! executable).
 //!
-//! During the recording FFmpeg captures only the image of the area (`gdigrab` on Windows,
-//! `avfoundation` on macOS), while SnapKit records the audio separately ([`crate::audio`]). When
+//! During the recording FFmpeg captures only the image of the area (`ddagrab` on Windows, or `gdigrab`
+//! where it doesn't work, and `avfoundation` on macOS), while SnapKit records the audio separately ([`crate::audio`]). When
 //! it stops, the two are joined into an MP4 (H.264 + AAC). Recording everything live in the same process made the image drop frames.
 //!
 //! The alignment is done at the end: video and audio stop at the same moment, but the audio starts
 //! a little earlier (FFmpeg takes a few tenths of a second to start). The excess at the start of
 //! the audio is dropped when joining.
 
-use std::io::{Read, Write};
+use std::io::{BufRead, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::audio::AudioRecording;
+use crate::motion::{self, Crop, Effects, Renderer, Stopped, Track, Tracker};
 use crate::platform::PxRect;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -30,6 +31,8 @@ pub struct Options {
     /// (`platform::ClickHalo`); on macOS FFmpeg draws them into the frames.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub highlight_clicks: bool,
+    /// Notes where the pointer goes, for the zooms of the video editor.
+    pub track_pointer: bool,
 }
 
 impl Default for Options {
@@ -41,6 +44,7 @@ impl Default for Options {
             quality: crate::config::VideoQuality::High,
             draw_mouse: true,
             highlight_clicks: false,
+            track_pointer: false,
         }
     }
 }
@@ -146,6 +150,38 @@ fn push_h264_encoder_args(args: &mut Vec<String>, encoder: &str, bitrate: &str) 
         _ => {}
     }
     args.extend(["-b:v".to_owned(), bitrate.to_owned(), "-pix_fmt".to_owned(), "yuv420p".to_owned()]);
+    if encoder == "libopenh264" {
+        // Without this it uses one thread, too slow for a large screen at 60 frames per second.
+        let n = (std::thread::available_parallelism().map_or(1, |n| n.get()) / 2).clamp(1, 8).to_string();
+        args.extend(["-threads".to_owned(), n.clone(), "-slices".to_owned(), n]);
+    }
+}
+
+/// Converts the colors of the screen the way players expect in HD video, and says so in the file.
+/// Otherwise reds and greens come out slightly off.
+const TO_VIDEO_COLORS: &str = "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p";
+
+/// Writes to FFmpeg's error output when the video started, by the computer's clock in microseconds.
+/// It's worked out again for several of the first frames, since a frame can only be late: see
+/// [`video_start`]. The picture isn't changed.
+const START_CLOCK: &str = "setpts='PTS+0*if(lt(N,120)*not(mod(N,10)),print(RTCTIME-T*1000000,16),0)'";
+
+/// Separates the moment the video started, in seconds since 1970, from the actual errors in what
+/// FFmpeg wrote.
+fn video_start(output: &str) -> (Option<f64>, String) {
+    let (clock, errors): (Vec<&str>, Vec<&str>) = output.lines().partition(|line| line.starts_with("[Eval @"));
+    let start = clock
+        .iter()
+        .filter_map(|line| line.rsplit(' ').next()?.parse::<f64>().ok())
+        .filter(|micros| micros.is_finite())
+        .reduce(f64::min);
+    (start.map(|micros| micros / 1e6), errors.join("\n"))
+}
+
+fn push_color_tags(args: &mut Vec<String>) {
+    for tag in ["-colorspace", "-color_primaries", "-color_trc"] {
+        args.extend([tag.to_owned(), "bt709".to_owned()]);
+    }
 }
 
 /// FFmpeg command line to record the image of `rect` to `out` (Windows `gdigrab`, Linux `x11grab`).
@@ -180,12 +216,60 @@ fn capture_args(rect: PxRect, options: Options, encoder: &str, out: &Path) -> Ve
         add("-video_size", format!("{w}x{h}"));
         add("-i", format!("{display}+{},{}", rect.0, rect.1));
     }
-    push_h264_encoder_args(&mut a, encoder, &format!("{kbps}k"));
-    a.extend(["-movflags".to_owned(), "+faststart".to_owned(), out.to_string_lossy().into_owned()]);
+    a.extend(["-vf".to_owned(), format!("{START_CLOCK},{TO_VIDEO_COLORS}")]);
+    finish_capture_args(&mut a, encoder, kbps, out);
     a
 }
 
-/// The FFmpeg command line that records `rect`: on Windows/Linux, straight from the desktop.
+fn finish_capture_args(args: &mut Vec<String>, encoder: &str, kbps: i64, out: &Path) {
+    push_h264_encoder_args(args, encoder, &format!("{kbps}k"));
+    push_color_tags(args);
+    args.extend(["-movflags".to_owned(), "+faststart".to_owned(), out.to_string_lossy().into_owned()]);
+}
+
+/// FFmpeg command line to record `rect` with `ddagrab`, from a monitor given as
+/// [`crate::platform::desktop_output`] does. It gets every frame, even at 60 per second on a large
+/// screen, where `gdigrab` gets about half.
+#[cfg(windows)]
+fn ddagrab_args(rect: PxRect, monitor: (u32, u32, (i32, i32)), options: Options, encoder: &str, out: &Path) -> Vec<String> {
+    let (w, h) = ((rect.2 - rect.0) & !1, (rect.3 - rect.1) & !1);
+    let (adapter, output, (left, top)) = monitor;
+    let source = format!(
+        "ddagrab=output_idx={output}:framerate={}:video_size={w}x{h}:offset_x={}:offset_y={}:draw_mouse={},hwdownload,format=bgra,{START_CLOCK},{TO_VIDEO_COLORS}[v]",
+        options.fps.clamp(10, 60),
+        rect.0 - left,
+        rect.1 - top,
+        options.draw_mouse as u8,
+    );
+    let mut a: Vec<String> = ["-y", "-hide_banner", "-loglevel", "error", "-init_hw_device"].map(str::to_owned).to_vec();
+    a.push(format!("d3d11va=screen:{adapter}"));
+    a.extend(["-filter_hw_device", "screen", "-filter_complex"].map(str::to_owned));
+    a.push(source);
+    a.extend(["-map", "[v]"].map(str::to_owned));
+    finish_capture_args(&mut a, encoder, bitrate_kbps(w, h, options.quality), out);
+    a
+}
+
+/// A way to record the screen.
+struct Method {
+    args: Vec<String>,
+    /// It may not work on this computer: wait for the first frame before counting on it.
+    unsure: bool,
+}
+
+/// The ways to record `rect`, the best one first.
+fn capture_methods(ffmpeg: &Path, rect: PxRect, options: Options, out: &Path) -> Result<Vec<Method>, String> {
+    let mut methods = Vec::new();
+    #[cfg(windows)]
+    if let Some(monitor) = crate::platform::desktop_output(rect) {
+        let args = ddagrab_args(rect, monitor, options, preferred_h264_encoder(ffmpeg), out);
+        methods.push(Method { args, unsure: true });
+    }
+    methods.push(Method { args: capture_command(ffmpeg, rect, options, out)?, unsure: false });
+    Ok(methods)
+}
+
+/// The FFmpeg command line that records `rect` anywhere on Windows/Linux, straight from the desktop.
 #[cfg(not(target_os = "macos"))]
 fn capture_command(ffmpeg: &Path, rect: PxRect, options: Options, out: &Path) -> Result<Vec<String>, String> {
     Ok(capture_args(rect, options, preferred_h264_encoder(ffmpeg), out))
@@ -323,7 +407,7 @@ fn avfoundation_args(crop: ScreenCrop, options: Options, encoder: &str, out: &Pa
     // same area is still the one kept.
     add(
         "-vf",
-        format!("crop=trunc(iw*{w}/{fw}/2)*2:trunc(ih*{h}/{fh}/2)*2:trunc(iw*{x}/{fw}):trunc(ih*{y}/{fh})"),
+        format!("{START_CLOCK},crop=trunc(iw*{w}/{fw}/2)*2:trunc(ih*{h}/{fh}/2)*2:trunc(iw*{x}/{fw}):trunc(ih*{y}/{fh})"),
     );
     add("-c:v", encoder.to_owned());
     match encoder {
@@ -385,6 +469,7 @@ pub struct Recorder {
     child: Child,
     stderr_reader: Option<std::thread::JoinHandle<String>>,
     audio: Option<AudioRecording>,
+    tracker: Option<Tracker>,
     /// Final file and the two temporary ones (image and audio).
     path: PathBuf,
     video_part: PathBuf,
@@ -406,7 +491,7 @@ impl Recorder {
         let path = dir.join(format!("{name}.mp4"));
         let video_part = dir.join(format!("{name}.video.mp4"));
         let audio_part = dir.join(format!("{name}.audio.wav"));
-        let args = capture_command(&ffmpeg, rect, options, &video_part)?;
+        let methods = capture_methods(&ffmpeg, rect, options, &video_part)?;
 
         // Audio that fails doesn't stop the recording: it goes on without that source, with a
         // warning.
@@ -416,28 +501,14 @@ impl Recorder {
             (None, Vec::new())
         };
 
-        let child = ffmpeg_command(&ffmpeg)
-            .args(args)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .spawn();
-        match child {
-            Ok(mut child) => {
-                crate::platform::end_with_us(&child);
-                // Drain stderr in the background so a full pipe buffer can never block FFmpeg.
-                let stderr_reader = child.stderr.take().map(|mut stderr| {
-                    std::thread::spawn(move || {
-                        let mut buf = String::new();
-                        let _ = stderr.read_to_string(&mut buf);
-                        buf
-                    })
-                });
+        match start_capture(&ffmpeg, methods) {
+            Ok((child, stderr_reader)) => {
                 Ok(Self {
                     ffmpeg,
                     child,
                     stderr_reader,
                     audio,
+                    tracker: options.track_pointer.then(|| Tracker::start(rect)),
                     path,
                     video_part,
                     audio_part,
@@ -466,22 +537,27 @@ impl Recorder {
     }
 
     /// Ends the recording, joins image and audio and returns the final file.
-    pub fn stop(mut self) -> Result<PathBuf, String> {
+    #[cfg(test)]
+    pub fn stop(self) -> Result<PathBuf, String> {
+        self.finish().map(|part| part.path)
+    }
+
+    /// Ends the recording and joins image and audio.
+    fn finish(mut self) -> Result<Part, String> {
         self.stopped = true;
+        let (stopped_at, stopped) = (SystemTime::now(), Instant::now());
+        let track = self.tracker.take().map(Tracker::stop);
         // "q" on standard input asks FFmpeg to close the file properly; dropping stdin closes the
         // pipe so FFmpeg sees EOF as well.
         if let Some(mut stdin) = self.child.stdin.take() {
             let _ = stdin.write_all(b"q\n");
             let _ = stdin.flush();
         }
-        // The audio stops at the same moment: that's what lets the two be aligned at the end.
-        let audio = self.audio.take().map(AudioRecording::stop);
-
         let deadline = Instant::now() + Duration::from_secs(15);
         loop {
             match self.child.try_wait() {
                 Ok(Some(_)) => break,
-                Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(50)),
+                Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
                 _ => {
                     let _ = self.child.kill();
                     let _ = self.child.wait();
@@ -489,28 +565,50 @@ impl Recorder {
                 }
             }
         }
-        let errors = self
+        // FFmpeg takes a moment to obey, so the audio goes on until the image has really ended.
+        let audio_extra = stopped.elapsed();
+        let audio = self.audio.take().map(AudioRecording::stop);
+        let output = self
             .stderr_reader
             .take()
             .and_then(|h| h.join().ok())
             .unwrap_or_default();
+        let (video_start, errors) = video_start(&output);
         if !std::fs::metadata(&self.video_part).is_ok_and(|m| m.len() > 0) {
             let _ = std::fs::remove_file(&self.video_part);
             let _ = std::fs::remove_file(&self.audio_part);
             return Err(tf!("a gravação não gerou arquivo. {}", "the recording produced no file. {}", errors.trim()));
         }
 
+        let needs_length = track.is_some() || matches!(audio, Some(Ok(_)));
+        let length = needs_length.then(|| media_duration(&self.ffmpeg, &self.video_part)).flatten();
+        let seconds = length.unwrap_or_default().as_secs_f64();
+        // Where the video was when it was asked to stop: that's what the pointer and the audio are
+        // aligned with. Without a believable start time, that was its end.
+        let stop_time = video_start
+            .and_then(|start| Some(stopped_at.duration_since(UNIX_EPOCH).ok()?.as_secs_f64() - start))
+            .filter(|at| (seconds - 1.0..seconds + 10.0).contains(at))
+            .unwrap_or(seconds);
+        let part = |path: &Path, track: Option<Stopped>| Part {
+            path: path.to_path_buf(),
+            length: seconds,
+            track: track.map(|t| t.aligned(seconds, stop_time)).unwrap_or_default(),
+        };
         let result = match audio {
-            Some(Ok((wav, audio_len))) => self.mux(&wav, audio_len),
+            Some(Ok((wav, audio_len))) if length.is_some() => {
+                let before = audio_len.as_secs_f64() - audio_extra.as_secs_f64() - stop_time;
+                self.mux(&wav, Duration::from_secs_f64(before.max(0.0)))
+            }
+            Some(Ok(_)) => Err(t!("duração do vídeo desconhecida", "unknown video length").to_owned()),
             // No audio (not requested, or it failed): the image file is already the result.
             _ => std::fs::rename(&self.video_part, &self.path).map_err(|e| e.to_string()),
         };
         let _ = std::fs::remove_file(&self.audio_part);
         match result {
-            Ok(()) => Ok(self.path.clone()),
+            Ok(()) => Ok(part(&self.path, track)),
             // If joining fails, the recorded image isn't lost: it just has no sound.
             Err(e) => match std::fs::rename(&self.video_part, &self.path) {
-                Ok(()) => Ok(self.path.clone()),
+                Ok(()) => Ok(part(&self.path, track)),
                 Err(_) => {
                     let _ = std::fs::remove_file(&self.video_part);
                     Err(e)
@@ -519,9 +617,9 @@ impl Recorder {
         }
     }
 
-    fn mux(&self, wav: &Path, audio_len: Duration) -> Result<(), String> {
-        let video_len = media_duration(&self.ffmpeg, &self.video_part).ok_or(t!("duração do vídeo desconhecida", "unknown video length"))?;
-        let skip = audio_len.saturating_sub(video_len);
+    /// Joins the image and the audio, leaving out the `skip` at the start of the audio, from before the
+    /// image started.
+    fn mux(&self, wav: &Path, skip: Duration) -> Result<(), String> {
         let output = ffmpeg_command(&self.ffmpeg)
             .args(mux_args(&self.video_part, wav, skip, &self.path))
             .output()
@@ -536,6 +634,75 @@ impl Recorder {
     }
 }
 
+/// A stretch of the recording already closed.
+struct Part {
+    path: PathBuf,
+    /// Seconds, when something needed to know.
+    length: f64,
+    track: Track,
+}
+
+type StderrReader = Option<std::thread::JoinHandle<String>>;
+
+/// Longest wait for the first frame of a way of recording that may not work.
+const FIRST_FRAME: Duration = Duration::from_secs(3);
+
+/// Starts FFmpeg with the first of `methods` that works.
+fn start_capture(ffmpeg: &Path, methods: Vec<Method>) -> std::io::Result<(Child, StderrReader)> {
+    let mut last = Err(std::io::ErrorKind::NotFound.into());
+    for method in methods {
+        let child = ffmpeg_command(ffmpeg)
+            .args(["-progress", "pipe:1", "-stats_period", "0.05"])
+            .args(&method.args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn();
+        let mut child = match child {
+            Ok(child) => child,
+            Err(e) => {
+                last = Err(e);
+                continue;
+            }
+        };
+        crate::platform::end_with_us(&child);
+        // Both outputs are read in the background so a full pipe can never block FFmpeg.
+        let stderr_reader = child.stderr.take().map(|mut stderr| {
+            std::thread::spawn(move || {
+                let mut buf = String::new();
+                let _ = stderr.read_to_string(&mut buf);
+                buf
+            })
+        });
+        let recording = Arc::new(AtomicBool::new(false));
+        if let Some(stdout) = child.stdout.take() {
+            let recording = recording.clone();
+            std::thread::spawn(move || {
+                for line in std::io::BufReader::new(stdout).lines().map_while(Result::ok) {
+                    if line.strip_prefix("frame=").and_then(|n| n.trim().parse::<u64>().ok()).is_some_and(|n| n > 0) {
+                        recording.store(true, Ordering::Relaxed);
+                    }
+                }
+            });
+        }
+        if method.unsure {
+            let deadline = Instant::now() + FIRST_FRAME;
+            while !recording.load(Ordering::Relaxed) && Instant::now() < deadline && matches!(child.try_wait(), Ok(None)) {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            if !recording.load(Ordering::Relaxed) {
+                let _ = child.kill();
+                let _ = child.wait();
+                let error = stderr_reader.and_then(|h| h.join().ok()).unwrap_or_default();
+                last = Err(std::io::Error::other(error.trim().to_owned()));
+                continue;
+            }
+        }
+        return Ok((child, stderr_reader));
+    }
+    last
+}
+
 impl Drop for Recorder {
     fn drop(&mut self) {
         if self.stopped {
@@ -548,6 +715,7 @@ impl Drop for Recorder {
         if let Some(audio) = self.audio.take() {
             let _ = audio.stop();
         }
+        drop(self.tracker.take().map(Tracker::stop));
         let _ = self.child.kill();
         let _ = self.child.wait();
         if let Some(reader) = self.stderr_reader.take() {
@@ -557,6 +725,8 @@ impl Drop for Recorder {
         let _ = std::fs::remove_file(&self.audio_part);
     }
 }
+
+const MAX_RECOVERIES: u32 = 20;
 
 /// A recording that can be paused. FFmpeg can't pause a screen capture, so each stretch between
 /// pauses is a separate recording; when it stops, the stretches are joined without re-encoding.
@@ -568,7 +738,12 @@ pub struct Session {
     name: String,
     /// Stretches already closed, in order.
     parts: Vec<PathBuf>,
+    /// Path of the pointer in the stretches already closed, and their total length.
+    track: Track,
+    track_length: f64,
     current: Option<Recorder>,
+    /// Times the recording went on after FFmpeg stopped by itself.
+    recoveries: u32,
     /// Total time of the stretches already closed.
     recorded: Duration,
     stopped: bool,
@@ -587,7 +762,10 @@ impl Session {
             dir: dir.to_path_buf(),
             name: name.to_owned(),
             parts: Vec::new(),
+            track: Track::default(),
+            track_length: 0.0,
             current: None,
+            recoveries: 0,
             recorded: Duration::ZERO,
             stopped: false,
             warnings: Vec::new(),
@@ -604,7 +782,10 @@ impl Session {
     pub fn pause(&mut self) -> Result<(), String> {
         let Some(recorder) = self.current.take() else { return Ok(()) };
         self.recorded += recorder.elapsed();
-        self.parts.push(recorder.stop()?);
+        let part = recorder.finish()?;
+        self.parts.push(part.path);
+        self.track.append(part.track, self.track_length);
+        self.track_length += part.length;
         Ok(())
     }
 
@@ -629,17 +810,29 @@ impl Session {
         self.recorded + self.current.as_ref().map_or(Duration::ZERO, Recorder::elapsed)
     }
 
-    /// Did FFmpeg exit on its own? (That only happens on error.)
+    /// Did the recording end on its own? Windows takes the screen away from FFmpeg when it asks for
+    /// permission, when a game goes full screen or when the resolution changes, so the recording goes
+    /// on in a new stretch, unless that keeps happening.
     pub fn has_exited(&mut self) -> bool {
-        self.current.as_mut().is_some_and(Recorder::has_exited)
+        if !self.current.as_mut().is_some_and(Recorder::has_exited) {
+            return false;
+        }
+        self.recoveries += 1;
+        // A stretch that didn't last leaves nothing behind, and the others are kept.
+        let _ = self.pause();
+        self.recoveries > MAX_RECOVERIES || self.resume().is_err()
     }
 
-    /// Ends the recording, joins the stretches and returns the final file.
+    /// Ends the recording, joins the stretches and returns the final file, with the path of the
+    /// pointer beside it if it was asked for.
     pub fn stop(mut self) -> Result<PathBuf, String> {
         // An error in the last stretch doesn't throw away the earlier ones.
         let last = self.pause();
         self.stopped = true;
         let out = self.dir.join(format!("{}.mp4", self.name));
+        if self.options.track_pointer {
+            self.track.save(&out);
+        }
         match self.parts.as_slice() {
             [] => Err(last.err().unwrap_or_else(|| t!("nada foi gravado", "nothing was recorded").to_owned())),
             [only] => std::fs::rename(only, &out).map(|()| out).map_err(|e| e.to_string()),
@@ -1116,11 +1309,13 @@ pub struct VideoEditOptions {
     pub crop: Option<(u32, u32, u32, u32)>,
     /// Maximum output width (`0` keeps original/cropped width).
     pub max_width: u32,
+    /// Zooms and background.
+    pub effects: Effects,
 }
 
 impl Default for VideoEditOptions {
     fn default() -> Self {
-        Self { start: 0.0, end: None, speed: 1.0, mute: false, crop: None, max_width: 0 }
+        Self { start: 0.0, end: None, speed: 1.0, mute: false, crop: None, max_width: 0, effects: Effects::default() }
     }
 }
 
@@ -1199,7 +1394,7 @@ fn atempo_filter(speed: f64) -> String {
     stages.join(",")
 }
 
-fn edit_video_args(video: &Path, opts: &VideoEditOptions, encoder: &str, out: &Path) -> Vec<String> {
+fn edit_video_args(video: &Path, opts: &VideoEditOptions, encoder: &str, kbps: i64, out: &Path) -> Vec<String> {
     let path = |p: &Path| p.to_string_lossy().into_owned();
     let mut a: Vec<String> = ["-y", "-hide_banner", "-loglevel", "error", "-i"].iter().map(|s| s.to_string()).collect();
     a.push(path(video));
@@ -1228,7 +1423,7 @@ fn edit_video_args(video: &Path, opts: &VideoEditOptions, encoder: &str, out: &P
         a.extend(["-vf".to_owned(), vf_parts.join(",")]);
     }
 
-    push_h264_encoder_args(&mut a, encoder, "8000k");
+    push_h264_encoder_args(&mut a, encoder, &format!("{kbps}k"));
     if opts.mute {
         a.push("-an".to_owned());
     } else {
@@ -1243,6 +1438,194 @@ fn edit_video_args(video: &Path, opts: &VideoEditOptions, encoder: &str, out: &P
     a
 }
 
+/// Bit rate for an edited video. It's encoded a second time, so it never goes below 8 Mbit/s.
+fn edit_kbps(size: Option<(u32, u32)>) -> i64 {
+    size.map_or(0, |(w, h)| bitrate_kbps(w as i32, h as i32, crate::config::VideoQuality::High)).max(8000)
+}
+
+/// Size of the video that `opts` produces.
+fn output_size(info: VideoInfo, opts: &VideoEditOptions) -> (u32, u32) {
+    let (w, h) = opts.effects.picture_size(opts.crop.map_or((info.width, info.height), |(_, _, w, h)| (w, h)));
+    let even = |v: f64| ((v.round() as u32) & !1).max(2);
+    if opts.max_width > 0 && opts.max_width < w {
+        (even(opts.max_width as f64), even(h as f64 * opts.max_width as f64 / w as f64))
+    } else {
+        (even(w as f64), even(h as f64))
+    }
+}
+
+/// The stretches of the original video that `opts` keeps, each with its speed.
+pub fn pieces(info: VideoInfo, opts: &VideoEditOptions) -> Vec<(f64, f64, f64)> {
+    let end = opts.end.unwrap_or(info.duration).min(info.duration);
+    motion::pieces(opts.start.max(0.0), end, opts.speed, &opts.effects.paces)
+}
+
+/// The path of the pointer for the video that `opts` makes out of `video`. With effects drawn into it
+/// there's none: the pointer isn't where it was.
+pub fn edited_track(video: &Path, opts: &VideoEditOptions) -> Track {
+    if !opts.effects.is_empty() {
+        return Track::default();
+    }
+    let (Some(track), Some(info)) = (Track::load(video), probe(video)) else { return Track::default() };
+    track.cut(opts.start.max(0.0), opts.end, opts.speed, Crop::from_px(opts.crop, (info.width, info.height)))
+}
+
+/// Frames per second of a video with zooms: enough for the camera to move smoothly, even if the
+/// recording has fewer.
+fn render_fps(info: VideoInfo) -> u32 {
+    (info.fps.round() as u32).clamp(30, 60)
+}
+
+/// The two FFmpeg command lines that apply the effects: one hands over the frames of the original
+/// video, the other receives them drawn and adds the sound of `pieces`.
+#[allow(clippy::too_many_arguments)]
+fn render_args(
+    video: &Path,
+    opts: &VideoEditOptions,
+    pieces: &[(f64, f64, f64)],
+    fps: u32,
+    source: (u32, u32),
+    size: (u32, u32),
+    encoder: &str,
+    out: &Path,
+) -> (Vec<String>, Vec<String>) {
+    let path = |p: &Path| p.to_string_lossy().into_owned();
+    let own = |list: &[&str]| -> Vec<String> { list.iter().map(|s| s.to_string()).collect() };
+    let start = pieces.first().map_or(0.0, |p| p.0);
+    let end = pieces.last().map_or(0.0, |p| p.1);
+    let clip = ["-ss".to_owned(), format!("{start:.3}"), "-to".to_owned(), format!("{end:.3}"), "-i".to_owned(), path(video)];
+
+    let crop = opts.crop.map_or(String::new(), |(x, y, w, h)| format!("crop={}:{}:{x}:{y},", (w & !1).max(2), (h & !1).max(2)));
+    let mut read = own(&["-hide_banner", "-loglevel", "error"]);
+    read.extend(clip.clone());
+    read.extend(["-vf".to_owned(), format!("{crop}fps={fps},scale={}:{}", source.0, source.1)]);
+    read.extend(own(&["-an", "-f", "rawvideo", "-pix_fmt", "rgba", "-"]));
+
+    let mut write = own(&["-y", "-hide_banner", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgba", "-video_size"]);
+    write.extend([format!("{}x{}", size.0, size.1), "-framerate".to_owned(), fps.to_string(), "-i".to_owned(), "-".to_owned()]);
+    if !opts.mute {
+        write.extend(clip);
+        // The sound of each stretch, at its own speed, one after the other.
+        let n = pieces.len();
+        let mut graph = format!("[1:a]asplit={n}{};", (0..n).map(|i| format!("[s{i}]")).collect::<String>());
+        for (i, (from, to, speed)) in pieces.iter().enumerate() {
+            graph += &format!(
+                "[s{i}]atrim={:.3}:{:.3},asetpts=PTS-STARTPTS,{}[a{i}];",
+                from - start,
+                to - start,
+                atempo_filter(*speed)
+            );
+        }
+        graph += &format!("{}concat=n={n}:v=0:a=1[a]", (0..n).map(|i| format!("[a{i}]")).collect::<String>());
+        write.extend(["-filter_complex".to_owned(), graph]);
+        write.extend(own(&["-map", "[a]", "-c:a", "aac", "-b:a", "160k"]));
+    }
+    write.extend(own(&["-map", "0:v", "-vf", TO_VIDEO_COLORS]));
+    push_h264_encoder_args(&mut write, encoder, &format!("{}k", edit_kbps(Some(size))));
+    push_color_tags(&mut write);
+    // The picture decides the length: the sound can be a hair longer or shorter.
+    write.extend(["-t".to_owned(), format!("{:.3}", motion::playing_time(pieces)), "-movflags".to_owned(), "+faststart".to_owned(), path(out)]);
+    (read, write)
+}
+
+/// Applies the options to `video` when they include effects, which are drawn here.
+fn render_video(ffmpeg: &Path, video: &Path, info: VideoInfo, opts: &VideoEditOptions, out: &Path) -> Result<PathBuf, String> {
+    let size = output_size(info, opts);
+    let cropped = opts.crop.map_or((info.width, info.height), |(_, _, w, h)| (w, h));
+    let crop = Crop::from_px(opts.crop, (info.width, info.height));
+    let renderer = Renderer::new(&opts.effects, Track::load(video).as_ref(), crop, cropped, size);
+    let fps = render_fps(info);
+    let pieces = pieces(info, opts);
+    let start = pieces.first().ok_or(t!("todos os trechos foram cortados", "every part of the video was cut"))?.0;
+    let total = (motion::playing_time(&pieces) * fps as f64).round().max(1.0) as u64;
+    let tmp = out.with_extension("tmp.mp4");
+    let (read, write) = render_args(video, opts, &pieces, fps, renderer.source(), size, preferred_h264_encoder(ffmpeg), &tmp);
+
+    let result = (|| -> Result<(), String> {
+        let mut reader = Quiet::start(ffmpeg, &read, Stdio::null(), Stdio::piped())?;
+        let mut writer = Quiet::start(ffmpeg, &write, Stdio::piped(), Stdio::null())?;
+        let mut frames = reader.child.stdout.take().ok_or("FFmpeg stdout unavailable")?;
+        let mut drawn = writer.child.stdin.take().ok_or("FFmpeg stdin unavailable")?;
+        let (sw, sh) = renderer.source();
+        let mut source = vec![0u8; sw as usize * sh as usize * 4];
+        let mut picture = vec![0u8; size.0 as usize * size.1 as usize * 4];
+        let mut read = 0u64;
+        for n in 0..total {
+            let t = motion::original_time(&pieces, n as f64 / fps as f64);
+            // Frames left out by a cut or a faster stretch are read and skipped; a slower one shows
+            // the same frame again.
+            let wanted = ((t - start) * fps as f64).round() as u64 + 1;
+            while read < wanted && frames.read_exact(&mut source).is_ok() {
+                read += 1;
+            }
+            if read == 0 {
+                break;
+            }
+            renderer.draw(&source, t, &mut picture);
+            if drawn.write_all(&picture).is_err() {
+                // Something went wrong: the writer says what.
+                break;
+            }
+        }
+        drop(frames);
+        drop(drawn);
+        if read == 0 {
+            return Err(reader.end().err().unwrap_or_else(|| t!("nenhum quadro no trecho", "no frames in the clip").to_owned()));
+        }
+        writer.end()
+    })();
+    if result.is_ok() && tmp.is_file() {
+        std::fs::rename(&tmp, out).map(|()| out.to_path_buf()).map_err(|e| {
+            let _ = std::fs::remove_file(&tmp);
+            e.to_string()
+        })
+    } else {
+        let _ = std::fs::remove_file(&tmp);
+        Err(result.err().unwrap_or_default())
+    }
+}
+
+/// An FFmpeg whose complaints are kept, and that never outlives the job.
+struct Quiet {
+    child: Child,
+    errors: StderrReader,
+}
+
+impl Quiet {
+    fn start(ffmpeg: &Path, args: &[String], stdin: Stdio, stdout: Stdio) -> Result<Self, String> {
+        let mut child = ffmpeg_command(ffmpeg)
+            .args(args)
+            .stdin(stdin)
+            .stdout(stdout)
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| tf!("não foi possível iniciar o FFmpeg: {e}", "could not start FFmpeg: {e}"))?;
+        crate::platform::end_with_us(&child);
+        let errors = child.stderr.take().map(|mut stderr| {
+            std::thread::spawn(move || {
+                let mut buf = String::new();
+                let _ = stderr.read_to_string(&mut buf);
+                buf
+            })
+        });
+        Ok(Self { child, errors })
+    }
+
+    /// Waits for it to finish and says whether it worked.
+    fn end(&mut self) -> Result<(), String> {
+        let status = self.child.wait().map_err(|e| e.to_string())?;
+        let errors = self.errors.take().and_then(|h| h.join().ok()).unwrap_or_default();
+        if status.success() { Ok(()) } else { Err(errors.trim().to_owned()) }
+    }
+}
+
+impl Drop for Quiet {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
 /// Applies trim, crop, resize, speed, and mute options to `video` and writes the result to `out`.
 /// Uses a temporary `.tmp.mp4` file and renames atomically so `out == video` is safe.
 pub fn edit_video(video: &Path, opts: &VideoEditOptions, out: &Path) -> Result<PathBuf, String> {
@@ -1252,15 +1635,20 @@ pub fn edit_video(video: &Path, opts: &VideoEditOptions, out: &Path) -> Result<P
     {
         return Err(t!("trecho curto demais", "clip too short").to_owned());
     }
-    let has_audio = probe(video).is_none_or(|i| i.has_audio);
+    let info = probe(video);
+    let has_audio = info.is_none_or(|i| i.has_audio);
     let mut effective = opts.clone();
     if !has_audio {
         effective.mute = true;
     }
+    if !opts.effects.is_empty() {
+        let info = info.ok_or(t!("não foi possível ler o vídeo", "the video could not be read"))?;
+        return render_video(&ffmpeg, video, info, &effective, out);
+    }
     let tmp = out.with_extension("tmp.mp4");
     let encoder = preferred_h264_encoder(&ffmpeg);
     let output = ffmpeg_command(&ffmpeg)
-        .args(edit_video_args(video, &effective, encoder, &tmp))
+        .args(edit_video_args(video, &effective, encoder, edit_kbps(info.map(|i| output_size(i, opts))), &tmp))
         .output()
         .map_err(|e| e.to_string())?;
     if output.status.success() && tmp.is_file() {
@@ -1275,13 +1663,13 @@ pub fn edit_video(video: &Path, opts: &VideoEditOptions, out: &Path) -> Result<P
     }
 }
 
-fn trim_args(video: &Path, start: f64, end: f64, encoder: &str, out: &Path) -> Vec<String> {
+fn trim_args(video: &Path, start: f64, end: f64, encoder: &str, kbps: i64, out: &Path) -> Vec<String> {
     let path = |p: &Path| p.to_string_lossy().into_owned();
     let mut a: Vec<String> = ["-y", "-hide_banner", "-loglevel", "error", "-i"].iter().map(|s| s.to_string()).collect();
     a.push(path(video));
     // After "-i" the cut is frame-accurate; the image is re-encoded because of that.
     a.extend(["-ss".to_owned(), format!("{start:.3}"), "-to".to_owned(), format!("{end:.3}")]);
-    push_h264_encoder_args(&mut a, encoder, "8000k");
+    push_h264_encoder_args(&mut a, encoder, &format!("{kbps}k"));
     for s in ["-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart"] {
         a.push(s.to_owned());
     }
@@ -1298,7 +1686,7 @@ pub fn trim(video: &Path, start: f64, end: f64) -> Result<PathBuf, String> {
     let stem = video.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let out = video.with_file_name(format!("{stem}-clip.mp4"));
     let encoder = preferred_h264_encoder(&ffmpeg);
-    let output = ffmpeg_command(&ffmpeg).args(trim_args(video, start, end, encoder, &out)).output().map_err(|e| e.to_string())?;
+    let output = ffmpeg_command(&ffmpeg).args(trim_args(video, start, end, encoder, edit_kbps(probe(video).map(|i| (i.width, i.height))), &out)).output().map_err(|e| e.to_string())?;
     if output.status.success() && out.is_file() {
         Ok(out)
     } else {
@@ -1354,6 +1742,18 @@ pub fn to_gif_at(video: &Path, options: &GifOptions, out_gif: &Path) -> Result<P
         let _ = std::fs::remove_file(out_gif);
         Err(String::from_utf8_lossy(&output.stderr).trim().to_owned())
     }
+}
+
+/// Converts a video to a GIF at `out_gif`, first applying `edit` if there is one. `edit` brings its own
+/// clip, which replaces the one in `options`.
+pub fn to_edited_gif(video: &Path, options: &GifOptions, edit: Option<&VideoEditOptions>, out_gif: &Path) -> Result<PathBuf, String> {
+    let Some(edit) = edit else { return to_gif_at(video, options, out_gif) };
+    // The library skips names ending in `.tmp.mp4`, so a leftover never shows up in it.
+    let drawn = out_gif.with_extension("gif.tmp.mp4");
+    let result = edit_video(video, edit, &drawn)
+        .and_then(|_| to_gif_at(&drawn, &GifOptions { start: 0.0, end: None, ..*options }, out_gif));
+    let _ = std::fs::remove_file(&drawn);
+    result
 }
 
 /// Converts a video to a GIF, next to the original.
@@ -1476,19 +1876,81 @@ Input #0, mov,mp4, from 'silent.mp4':
             mute: false,
             crop: Some((10, 20, 641, 481)),
             max_width: 1280,
+            effects: Effects::default(),
         };
-        let args = edit_video_args(Path::new("in.mp4"), &opts, "libopenh264", Path::new("out.mp4")).join(" ");
+        let args = edit_video_args(Path::new("in.mp4"), &opts, "libopenh264", 8000, Path::new("out.mp4")).join(" ");
         assert!(args.contains("-ss 1.250 -to 8.500"), "{args}");
         assert!(args.contains("crop=640:480:10:20,scale='min(1280,iw)':-2,setpts=0.5000*PTS"), "{args}");
         assert!(args.contains("-af atempo=2.000"), "{args}");
         assert!(args.contains("-c:v libopenh264") && args.contains("-pix_fmt yuv420p"), "{args}");
 
-        let vt_args = edit_video_args(Path::new("in.mp4"), &opts, "h264_videotoolbox", Path::new("out.mp4")).join(" ");
+        let vt_args = edit_video_args(Path::new("in.mp4"), &opts, "h264_videotoolbox", 8000, Path::new("out.mp4")).join(" ");
         assert!(vt_args.contains("-c:v h264_videotoolbox -realtime 1 -allow_sw 1 -b:v 8000k"), "{vt_args}");
 
         let muted = VideoEditOptions { mute: true, ..VideoEditOptions::default() };
-        let args_m = edit_video_args(Path::new("in.mp4"), &muted, "libopenh264", Path::new("out.mp4")).join(" ");
+        let args_m = edit_video_args(Path::new("in.mp4"), &muted, "libopenh264", 8000, Path::new("out.mp4")).join(" ");
         assert!(args_m.contains("-an") && !args_m.contains("-c:a"), "{args_m}");
+    }
+
+    #[test]
+    fn the_video_start_is_the_earliest_seen() {
+        let output = "[Eval @ 0000] 1798499738499250.000000\nsome error\n[Eval @ 0000] 1798499738353968.000000\n";
+        let (start, errors) = video_start(output);
+        assert!((start.unwrap() - 1798499738.353968).abs() < 1e-4);
+        assert_eq!(errors, "some error");
+        assert_eq!(video_start("some error"), (None, "some error".to_owned()));
+    }
+
+    #[test]
+    fn effects_split_the_sound_like_the_picture() {
+        let pieces = [(1.0, 3.0, 1.0), (5.0, 9.0, 4.0)];
+        let opts = VideoEditOptions { crop: Some((10, 20, 641, 480)), ..VideoEditOptions::default() };
+        let (read, write) = render_args(Path::new("v.mp4"), &opts, &pieces, 60, (640, 480), (800, 600), "libx264", Path::new("o.mp4"));
+        let (read, write) = (read.join(" "), write.join(" "));
+        assert!(read.contains("-ss 1.000 -to 9.000 -i v.mp4 -vf crop=640:480:10:20,fps=60,scale=640:480 -an"), "{read}");
+        assert!(write.contains("[1:a]asplit=2[s0][s1];[s0]atrim=0.000:2.000,asetpts=PTS-STARTPTS,atempo=1.000[a0];"), "{write}");
+        assert!(write.contains("atrim=4.000:8.000,asetpts=PTS-STARTPTS,atempo=2.0,atempo=2.000[a1];[a0][a1]concat=n=2:v=0:a=1[a]"), "{write}");
+        assert!(write.contains("-video_size 800x600 -framerate 60 -i -") && write.contains("-t 3.000 "), "{write}");
+        let muted = VideoEditOptions { mute: true, ..opts };
+        let (_, write) = render_args(Path::new("v.mp4"), &muted, &pieces, 60, (640, 480), (800, 600), "libx264", Path::new("o.mp4"));
+        assert!(!write.join(" ").contains("1:a"));
+    }
+
+    /// Makes a test video and applies every effect to it with the real FFmpeg.
+    #[test]
+    fn effects_are_drawn_into_the_exported_video() {
+        let Some(ffmpeg) = find_ffmpeg() else { return };
+        let dir = std::env::temp_dir().join(format!("snapkit-test-effects-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (video, out) = (dir.join("a.mp4"), dir.join("b.mp4"));
+        let made = ffmpeg_command(&ffmpeg)
+            .args(["-y", "-loglevel", "error", "-f", "lavfi", "-i", "color=red:s=320x240:r=30:d=6", "-f", "lavfi", "-i", "sine=d=6"])
+            .args(["-c:v", preferred_h264_encoder(&ffmpeg), "-c:a", "aac"])
+            .arg(&video)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let zoom = motion::Zoom { start: 1.0, end: 2.0, scale: 2.0, focus: (0.0, 0.0), follow: false };
+        let background = motion::Background { colors: 1, margin: 10.0, shape: motion::Shape::Square };
+        let opts = VideoEditOptions {
+            effects: Effects {
+                zooms: vec![zoom],
+                background: Some(background),
+                paces: vec![motion::Pace { start: 3.0, end: 5.0, speed: None }, motion::Pace { start: 5.0, end: 6.0, speed: Some(2.0) }],
+                clicks: true,
+            },
+            ..VideoEditOptions::default()
+        };
+        edit_video(&video, &opts, &out).unwrap();
+        let info = probe(&out).unwrap();
+        assert_eq!((info.width, info.height, info.has_audio), (320, 320, true));
+        assert!((info.duration - 3.5).abs() < 0.1, "{info:?}");
+        let frame = extract_frame(&out, 0.0).unwrap();
+        assert!(frame.get_pixel(160, 160)[0] > 200 && frame.get_pixel(160, 160)[2] < 60, "{:?}", frame.get_pixel(160, 160));
+        assert!(frame.get_pixel(4, 4)[2] > 150, "background: {:?}", frame.get_pixel(4, 4));
+        let left: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name()).collect();
+        assert_eq!(left.len(), 2, "no temporary file is left: {left:?}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// FFmpeg's description of the file (streams, length, frames per second).
@@ -1561,7 +2023,7 @@ Input #0, mov,mp4, from 'silent.mp4':
         let gif = gif_args(Path::new("v.mp4"), &options, Path::new("v.gif")).join(" ");
         assert!(gif.contains("-i v.mp4 -ss 1.500 -to 4.000 -vf fps=24,split[a][b]"), "{gif}");
 
-        let cut = trim_args(Path::new("v.mp4"), 2.0, 5.25, "libx264", Path::new("o.mp4")).join(" ");
+        let cut = trim_args(Path::new("v.mp4"), 2.0, 5.25, "libx264", 8000, Path::new("o.mp4")).join(" ");
         assert!(cut.contains("-i v.mp4 -ss 2.000 -to 5.250 -c:v libx264 -preset veryfast -b:v 8000k"), "{cut}");
         assert!(cut.ends_with("o.mp4"), "{cut}");
     }

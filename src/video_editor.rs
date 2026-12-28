@@ -11,6 +11,7 @@ use egui::{Color32, Pos2, Rect, Sense, Stroke, StrokeKind, TextureHandle, Textur
 use image::RgbaImage;
 
 use crate::icons::Icon;
+use crate::motion::{self, Background, Camera, Crop, Effects, Frame, Pace, Place, Shape, Track, View, Zoom};
 use crate::{editor, record, theme, ui as kit};
 
 const FILMSTRIP_COUNT: usize = 8;
@@ -18,6 +19,16 @@ const FILMSTRIP_HEIGHT: u32 = 56;
 const MIN_TRIM_GAP: f64 = 0.1;
 const MIN_CROP_PX: u32 = 32;
 const STREAM_MAX_WIDTH: u32 = 1280;
+/// Height of a row of zooms or speed changes over the filmstrip.
+const LANE_HEIGHT: f32 = 18.0;
+/// Longest side of the background shown in the preview.
+const BACKDROP_SIDE: u32 = 960;
+const NEW_ZOOM_SECS: f64 = 3.0;
+const NEW_PACE_SECS: f64 = 2.0;
+/// Speeds offered for a stretch; `None` leaves it out.
+const PACES: [Option<f64>; 5] = [Some(0.5), Some(1.5), Some(2.0), Some(4.0), None];
+const PACE_COLOR: Color32 = Color32::from_rgb(64, 156, 255);
+const CUT_COLOR: Color32 = Color32::from_rgb(226, 84, 84);
 
 /// Action requested from the video editor toolbar or canvas, handled by the main application.
 #[derive(Clone, Debug)]
@@ -27,7 +38,8 @@ pub enum VideoAction {
     /// Applies the edits in-place to the current library video file.
     OverwriteInLibrary { opts: record::VideoEditOptions },
     /// Converts the selected range into an animated GIF in the capture library.
-    ExportGifToLibrary { opts: record::GifOptions },
+    /// `edit` holds the crop, speed and effects to apply first, if there are any.
+    ExportGifToLibrary { opts: record::GifOptions, edit: Option<record::VideoEditOptions> },
     /// Prompts for a destination path and exports the edited MP4.
     ExportMp4As { opts: record::VideoEditOptions },
     /// Sends the currently displayed video frame straight to the Image Annotation Editor.
@@ -51,6 +63,31 @@ enum TimelineDrag {
     Playhead,
     TrimStart,
     TrimEnd,
+}
+
+/// A zoom or a speed change picked in the rows over the filmstrip.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Picked {
+    Zoom(usize),
+    Pace(usize),
+}
+
+/// Part of a block being dragged in one of those rows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Grip {
+    Start,
+    End,
+    Whole,
+}
+
+/// A block being dragged: what it is, by where, where the pointer started (in seconds) and the
+/// stretch it had then.
+#[derive(Clone, Copy, Debug)]
+struct BlockDrag {
+    what: Picked,
+    grip: Grip,
+    from: f64,
+    span: (f64, f64),
 }
 
 /// Shared state between the UI thread and the background frame-extraction worker.
@@ -95,6 +132,22 @@ pub struct VideoEditor {
     crop_enabled: bool,
     crop_rect: Option<(u32, u32, u32, u32)>,
     crop_drag: Option<CropDrag>,
+
+    // Zooms, background and speed changes
+    effects: Effects,
+    /// The zooms include the suggested ones.
+    auto_zooms: bool,
+    /// Path of the pointer during the recording, if there is one.
+    track: Option<Track>,
+    /// Background to bring back when it's turned on again.
+    last_background: Background,
+    picked: Option<Picked>,
+    block_drag: Option<BlockDrag>,
+    /// Camera for the effects and the crop it was made with.
+    camera: Option<(Effects, Crop, Camera)>,
+    backdrop_tex: Option<(Background, (u32, u32), TextureHandle)>,
+    /// End of the stretch being played, in the time of the video.
+    playing_until: f64,
 
     // GIF export options
     gif_fps: u32,
@@ -153,7 +206,17 @@ impl VideoEditor {
         });
 
         let duration = info.duration.max(0.0);
+        let track = Track::load(&path);
         let mut editor = Self {
+            effects: Effects::default(),
+            auto_zooms: false,
+            track,
+            last_background: Background::default(),
+            picked: None,
+            block_drag: None,
+            camera: None,
+            backdrop_tex: None,
+            playing_until: duration,
             path,
             info,
             accent,
@@ -238,6 +301,12 @@ impl VideoEditor {
         self.crop_enabled = false;
         self.crop_rect = None;
         self.crop_drag = None;
+        self.effects = Effects::default();
+        self.auto_zooms = false;
+        self.track = Track::load(&self.path);
+        self.picked = None;
+        self.block_drag = None;
+        self.camera = None;
         self.filmstrip_tex.clear();
         self.filmstrip_loading = true;
         self.waveform.clear();
@@ -342,11 +411,26 @@ impl VideoEditor {
     }
 
     fn start_playback(&mut self, ctx: &egui::Context) {
-        self.stop_streams();
         let end_limit = self.playback_end_limit();
         if self.playhead >= end_limit - 0.05 || self.playhead < self.trim_start {
             self.playhead = self.trim_start;
         }
+        if !self.play_next_piece(ctx) {
+            self.playhead = self.trim_start;
+            self.play_next_piece(ctx);
+        }
+    }
+
+    /// Plays from the playhead to the next change of speed, jumping over what was cut. Returns false
+    /// when there's nothing left to play.
+    fn play_next_piece(&mut self, ctx: &egui::Context) -> bool {
+        self.stop_streams();
+        let pieces = motion::pieces(self.trim_start, self.playback_end_limit(), self.speed, &self.effects.paces);
+        let Some(&(start, end_limit, speed)) = pieces.iter().find(|p| p.1 > self.playhead + 0.05) else {
+            return false;
+        };
+        self.playhead = self.playhead.max(start);
+        self.playing_until = end_limit;
         *self.worker.requested_secs.lock().unwrap() = None;
         let ctx_clone = ctx.clone();
         match record::FrameStream::start(
@@ -354,7 +438,7 @@ impl VideoEditor {
             self.playhead,
             Some(end_limit),
             self.info,
-            self.speed,
+            speed,
             STREAM_MAX_WIDTH,
             move || ctx_clone.request_repaint(),
         ) {
@@ -370,7 +454,7 @@ impl VideoEditor {
                         &self.path,
                         self.playhead,
                         Some(end_limit),
-                        self.speed,
+                        speed,
                         self.audio_muted.clone(),
                     );
                 }
@@ -379,6 +463,7 @@ impl VideoEditor {
                 self.is_playing = false;
             }
         }
+        true
     }
 
     fn pause_playback(&mut self, ctx: &egui::Context) {
@@ -436,7 +521,7 @@ impl VideoEditor {
 
         // Pull streamed frames when playing preview
         if self.stream.is_some() {
-            let end_limit = self.playback_end_limit();
+            let end_limit = self.playing_until;
             let mut stream_done = false;
             let mut next_frame = None;
             if let Some(stream) = &self.stream {
@@ -454,7 +539,9 @@ impl VideoEditor {
                 }
             }
             if stream_done {
-                self.stop_streams();
+                self.playhead = end_limit;
+            }
+            if stream_done && !self.play_next_piece(ctx) {
                 self.playhead = self.trim_start;
                 self.last_requested_frame = -1.0;
                 self.request_frame(ctx, self.playhead);
@@ -469,15 +556,7 @@ impl VideoEditor {
         } else {
             None
         };
-        let crop = if self.crop_enabled {
-            self.crop_rect.filter(|&(_, _, w, h)| {
-                w >= MIN_CROP_PX
-                    && h >= MIN_CROP_PX
-                    && (w < self.info.width || h < self.info.height)
-            })
-        } else {
-            None
-        };
+        let crop = self.active_crop();
         record::VideoEditOptions {
             start: self.trim_start.max(0.0),
             end,
@@ -485,7 +564,25 @@ impl VideoEditor {
             mute: self.mute || !self.info.has_audio,
             crop,
             max_width: self.max_width,
+            effects: self.effects.clone(),
         }
+    }
+
+    /// The crop to apply, if it's on and leaves something out.
+    fn active_crop(&self) -> Option<(u32, u32, u32, u32)> {
+        self.crop_rect.filter(|&(_, _, w, h)| {
+            self.crop_enabled
+                && w >= MIN_CROP_PX
+                && h >= MIN_CROP_PX
+                && (w < self.info.width || h < self.info.height)
+        })
+    }
+
+    /// The GIF of what the editor shows.
+    fn gif_action(&self) -> VideoAction {
+        let edit = record::VideoEditOptions { mute: true, ..self.current_video_options() };
+        let plain = edit.effects.is_empty() && edit.crop.is_none() && (edit.speed - 1.0).abs() < 0.01;
+        VideoAction::ExportGifToLibrary { opts: self.current_gif_options(), edit: (!plain).then_some(edit) }
     }
 
     /// Builds the `GifOptions` reflecting the current trim range and GIF settings.
@@ -510,13 +607,8 @@ impl VideoEditor {
         let speed_changed = (self.speed - 1.0).abs() > 0.01;
         let audio_muted = self.info.has_audio && self.mute;
         let scaled = self.max_width > 0 && self.max_width < self.info.width;
-        let cropped = self.crop_enabled
-            && self.crop_rect.is_some_and(|(_, _, w, h)| {
-                w >= MIN_CROP_PX
-                    && h >= MIN_CROP_PX
-                    && (w < self.info.width || h < self.info.height)
-            });
-        trimmed || speed_changed || audio_muted || scaled || cropped
+        let cropped = self.active_crop().is_some();
+        trimmed || speed_changed || audio_muted || scaled || cropped || !self.effects.is_empty()
     }
 
     /// Top options bar for the video editor: speed, audio mute, resolution, crop toggle, GIF settings,
@@ -704,9 +796,7 @@ impl VideoEditor {
                         )
                         .clicked()
                     {
-                        action = Some(VideoAction::ExportGifToLibrary {
-                            opts: self.current_gif_options(),
-                        });
+                        action = Some(self.gif_action());
                         ui.close();
                     }
                 },
@@ -727,9 +817,7 @@ impl VideoEditor {
                 ))
                 .clicked()
             {
-                action = Some(VideoAction::ExportGifToLibrary {
-                    opts: self.current_gif_options(),
-                });
+                action = Some(self.gif_action());
             }
 
             kit::divider_v(ui, 18.0);
@@ -847,6 +935,9 @@ impl VideoEditor {
                     {
                         frame = image::imageops::crop_imm(&frame, cx, cy, cw, ch).to_image();
                     }
+                    if !self.effects.is_empty() {
+                        frame = motion::draw_image(&self.effects, self.track.as_ref(), self.crop(), &frame, self.playhead);
+                    }
                     action = Some(VideoAction::CaptureFrame { image: frame });
                 }
             }
@@ -869,14 +960,21 @@ impl VideoEditor {
         let ctx = ui.ctx().clone();
         self.poll_background(&ctx);
         self.handle_keyboard_shortcuts(&ctx);
+        // With the pointer over the library, the key deletes a capture instead.
+        if ui.rect_contains_pointer(ui.max_rect())
+            && !self.busy
+            && !ctx.egui_wants_keyboard_input()
+            && ctx.input(|i| i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::Backspace))
+        {
+            self.remove_picked();
+        }
 
         let mut action = None;
         let pal = theme::current_palette(&ctx);
 
-        // Bottom timeline + transport panel (~126px tall)
+        // Bottom timeline + transport panel, as tall as its rows
         egui::Panel::bottom("video_timeline_panel")
             .resizable(false)
-            .exact_size(126.0)
             .show_separator_line(false)
             .frame(
                 egui::Frame::NONE
@@ -889,6 +987,8 @@ impl VideoEditor {
                     [top_rect.left_top(), top_rect.right_top()],
                     Stroke::new(1.0, pal.border_subtle),
                 );
+                self.effects_settings_ui(ui);
+                self.effects_ui(ui);
                 if let Some(act) = self.timeline_panel_ui(ui) {
                     action = Some(act);
                 }
@@ -961,10 +1061,423 @@ impl VideoEditor {
         }
     }
 
+    /// The part of the video that's kept, from 0 to 1.
+    fn crop(&self) -> Crop {
+        Crop::from_px(self.active_crop(), (self.info.width, self.info.height))
+    }
+
+    /// Size of the video after the crop.
+    fn cropped_size(&self) -> (u32, u32) {
+        self.active_crop().map_or((self.info.width, self.info.height), |(_, _, w, h)| (w, h))
+    }
+
+    fn view_at(&mut self, t: f64) -> View {
+        let crop = self.crop();
+        if !self.camera.as_ref().is_some_and(|(effects, c, _)| *effects == self.effects && *c == crop) {
+            let camera = Camera::new(&self.effects, self.track.as_ref(), crop, self.cropped_size());
+            self.camera = Some((self.effects.clone(), crop, camera));
+        }
+        self.camera.as_ref().map_or(View::WHOLE, |(_, _, camera)| camera.at(t))
+    }
+
+    fn picked_zoom(&self) -> Option<usize> {
+        match self.picked {
+            Some(Picked::Zoom(i)) if i < self.effects.zooms.len() => Some(i),
+            _ => None,
+        }
+    }
+
+    /// Removes the picked zoom or speed change.
+    fn remove_picked(&mut self) {
+        match self.picked.take() {
+            Some(Picked::Zoom(i)) if i < self.effects.zooms.len() => {
+                self.effects.zooms.remove(i);
+            }
+            Some(Picked::Pace(i)) if i < self.effects.paces.len() => {
+                self.effects.paces.remove(i);
+            }
+            _ => {}
+        }
+    }
+
+    /// Row of buttons for zooms, clicks, speed changes and background.
+    fn effects_ui(&mut self, ui: &mut egui::Ui) {
+        let duration = self.info.duration.max(0.0);
+        ui.add_enabled_ui(!self.busy && duration > motion::MIN_ZOOM, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                let has_track = self.track.is_some();
+                let auto_on = self.auto_zooms && !self.effects.zooms.is_empty();
+                let auto = ui
+                    .add_enabled_ui(has_track, |ui| {
+                        kit::pill_toggle(ui, Some(Icon::Magnify), t!("Zoom automático", "Auto zoom"), auto_on)
+                    })
+                    .inner
+                    .on_hover_text(t!(
+                        "Aproxima a imagem onde você clicou e segue o cursor. Clique de novo para tirar todos os zooms.",
+                        "Zooms in where you clicked and follows the pointer. Click again to remove every zoom."
+                    ))
+                    .on_disabled_hover_text(t!(
+                        "Este vídeo não tem o caminho do cursor. Ele é guardado nas gravações feitas a partir desta versão. Use + Zoom.",
+                        "This video doesn't have the path of the pointer, which is kept in recordings made from this version on. Use + Zoom."
+                    ));
+                if auto.clicked() {
+                    self.pause_playback(ui.ctx());
+                    self.picked = None;
+                    if auto_on {
+                        self.effects.zooms.clear();
+                    } else if let Some(track) = &self.track {
+                        add_suggested(&mut self.effects.zooms, motion::suggest(track, duration));
+                    }
+                    self.auto_zooms = !auto_on;
+                }
+                if kit::small_ghost_button(ui, None, "+ Zoom", false)
+                    .on_hover_text(t!("Adiciona um zoom na posição da agulha.", "Adds a zoom at the playhead."))
+                    .clicked()
+                    && let Some((start, end)) = free_span(&spans_of_zooms(&self.effects.zooms), self.playhead, NEW_ZOOM_SECS, duration)
+                {
+                    self.pause_playback(ui.ctx());
+                    let at = self.effects.zooms.partition_point(|z| z.start < start);
+                    let zoom = Zoom { start, end, scale: motion::DEFAULT_SCALE, focus: (0.5, 0.5), follow: has_track };
+                    self.effects.zooms.insert(at, zoom);
+                    self.picked = Some(Picked::Zoom(at));
+                }
+                let has_clicks = self.track.as_ref().is_some_and(|t| !t.clicks.is_empty());
+                if ui
+                    .add_enabled_ui(has_clicks, |ui| kit::pill_toggle(ui, None, t!("Destacar cliques", "Highlight clicks"), self.effects.clicks))
+                    .inner
+                    .on_hover_text(t!("Desenha um anel em cada clique.", "Draws a ring around each click."))
+                    .on_disabled_hover_text(t!("Nenhum clique foi registrado neste vídeo.", "No click was noted in this video."))
+                    .clicked()
+                {
+                    self.effects.clicks = !self.effects.clicks;
+                }
+
+                kit::divider_v(ui, 18.0);
+                for (label, hint, speed) in [
+                    (
+                        t!("+ Acelerar", "+ Speed up"),
+                        t!("Acelera um trecho a partir da agulha, como uma espera.", "Speeds up a stretch from the playhead, such as a wait."),
+                        Some(2.0),
+                    ),
+                    (
+                        t!("+ Cortar", "+ Cut out"),
+                        t!("Tira um trecho do meio do vídeo a partir da agulha.", "Takes a stretch out of the video from the playhead."),
+                        None,
+                    ),
+                ] {
+                    if kit::small_ghost_button(ui, None, label, false).on_hover_text(hint).clicked()
+                        && let Some((start, end)) = free_span(&spans_of_paces(&self.effects.paces), self.playhead, NEW_PACE_SECS, duration)
+                    {
+                        self.pause_playback(ui.ctx());
+                        let at = self.effects.paces.partition_point(|p| p.start < start);
+                        self.effects.paces.insert(at, Pace { start, end, speed });
+                        self.picked = Some(Picked::Pace(at));
+                    }
+                }
+
+                kit::divider_v(ui, 18.0);
+                if kit::pill_toggle(ui, None, t!("Fundo", "Background"), self.effects.background.is_some())
+                    .on_hover_text(t!(
+                        "Põe o vídeo sobre um fundo colorido, com margem, sombra e cantos arredondados.",
+                        "Puts the video on a colored background, with a margin, a shadow and rounded corners."
+                    ))
+                    .clicked()
+                {
+                    self.effects.background = match self.effects.background.take() {
+                        Some(b) => {
+                            self.last_background = b;
+                            None
+                        }
+                        None => Some(self.last_background),
+                    };
+                }
+            });
+        });
+        // Changing the speed of what's playing takes a new start.
+        if self.is_playing
+            && !motion::pieces(self.trim_start, self.playback_end_limit(), self.speed, &self.effects.paces)
+                .iter()
+                .any(|p| (p.1 - self.playing_until).abs() < 0.01)
+        {
+            self.pause_playback(ui.ctx());
+        }
+    }
+
+    /// Settings of the background and of the picked zoom or speed change. The row comes above the
+    /// buttons, so nothing under the pointer moves when it shows up.
+    fn effects_settings_ui(&mut self, ui: &mut egui::Ui) {
+        let picked = match self.picked {
+            Some(Picked::Zoom(i)) => i < self.effects.zooms.len(),
+            Some(Picked::Pace(i)) => i < self.effects.paces.len(),
+            None => false,
+        };
+        if self.busy || (self.effects.background.is_none() && !picked) {
+            return;
+        }
+        let pal = theme::current_palette(ui.ctx());
+        let has_track = self.track.is_some();
+        ui.horizontal_wrapped(|ui| {
+            if let Some(background) = &mut self.effects.background {
+                for (i, (from, to)) in motion::BACKGROUNDS.iter().enumerate() {
+                    let (rect, response) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::click());
+                    let color = |c: &[u8; 3]| Color32::from_rgb(c[0], c[1], c[2]);
+                    let dot = rect.shrink(3.0);
+                    ui.painter().rect_filled(dot, 5.0, color(from));
+                    ui.painter().rect_filled(dot.with_min_y(dot.center().y), egui::CornerRadius { nw: 0, ne: 0, sw: 5, se: 5 }, color(to));
+                    ui.painter().rect_stroke(dot, 5.0, Stroke::new(1.0, pal.border_strong), StrokeKind::Inside);
+                if background.colors == i {
+                        ui.painter().rect_stroke(rect.shrink(1.0), 7.0, Stroke::new(1.5, pal.accent), StrokeKind::Inside);
+                    }
+                    if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                        background.colors = i;
+                    }
+                }
+                ui.label(egui::RichText::new(t!("Margem:", "Margin:")).size(12.0).color(pal.text_secondary));
+                ui.spacing_mut().slider_width = 70.0;
+                ui.add(egui::Slider::new(&mut background.margin, motion::MARGINS).show_value(false));
+                for shape in Shape::ALL {
+                    let (label, hint) = match shape {
+                        Shape::Original => (t!("Original", "Original"), t!("Mesmo formato da gravação", "Same shape as the recording")),
+                        Shape::Wide => ("16:9", t!("Apresentações e YouTube", "Presentations and YouTube")),
+                        Shape::Square => ("1:1", t!("Quadrado, para publicações", "Square, for posts")),
+                        Shape::Tall => ("9:16", t!("Vertical, para celular", "Vertical, for phones")),
+                    };
+                    if kit::small_ghost_button(ui, None, label, background.shape == shape).on_hover_text(hint).clicked() {
+                        background.shape = shape;
+                    }
+                }
+            }
+
+            // Settings of the picked block.
+            let mut remove = false;
+            match self.picked {
+                Some(Picked::Zoom(i)) if i < self.effects.zooms.len() => {
+                    if self.effects.background.is_some() {
+                        kit::divider_v(ui, 18.0);
+                    }
+                    ui.label(egui::RichText::new(t!("Zoom:", "Zoom:")).size(12.0).color(pal.text_secondary));
+                    let zoom = &mut self.effects.zooms[i];
+                    for scale in motion::SCALES {
+                        if kit::small_ghost_button(ui, None, &format!("{scale}×"), zoom.scale == scale).clicked() {
+                            zoom.scale = scale;
+                        }
+                    }
+                    if has_track
+                        && kit::pill_toggle(ui, None, t!("Seguir o cursor", "Follow the pointer"), zoom.follow)
+                            .on_hover_text(t!(
+                                "Desligado, clique no vídeo para escolher onde aproximar.",
+                                "When off, click the video to choose where to zoom in."
+                            ))
+                            .clicked()
+                    {
+                        zoom.follow = !zoom.follow;
+                    }
+                    remove = kit::small_ghost_button(ui, Some(Icon::Trash), t!("Remover", "Remove"), false).clicked();
+                }
+                Some(Picked::Pace(i)) if i < self.effects.paces.len() => {
+                    if self.effects.background.is_some() {
+                        kit::divider_v(ui, 18.0);
+                    }
+                    ui.label(egui::RichText::new(t!("Trecho:", "Stretch:")).size(12.0).color(pal.text_secondary));
+                    let pace = &mut self.effects.paces[i];
+                    for speed in PACES {
+                        if kit::small_ghost_button(ui, None, &pace_label(speed), pace.speed == speed).clicked() {
+                            pace.speed = speed;
+                        }
+                    }
+                    remove = kit::small_ghost_button(ui, Some(Icon::Trash), t!("Remover", "Remove"), false).clicked();
+                }
+                _ => {}
+            }
+            if remove {
+                self.remove_picked();
+            }
+        });
+    }
+
+    /// A row of blocks over the filmstrip: zooms or speed changes. Click to pick one, drag to move it,
+    /// drag an end to change how long it lasts.
+    fn lane_ui(&mut self, ui: &mut egui::Ui, zooms: bool) {
+        let blocks: Vec<(f64, f64, String, Color32)> = if zooms {
+            self.effects.zooms.iter().map(|z| (z.start, z.end, format!("{}×", z.scale), self.accent)).collect()
+        } else {
+            let color = |p: &Pace| if p.speed.is_some() { PACE_COLOR } else { CUT_COLOR };
+            self.effects.paces.iter().map(|p| (p.start, p.end, pace_label(p.speed), color(p))).collect()
+        };
+        let duration = self.info.duration.max(0.1);
+        let (row, _) = ui.allocate_exact_size(Vec2::new(ui.available_width().max(120.0), LANE_HEIGHT), Sense::hover());
+        // Same margins as the filmstrip, so the times line up.
+        let row = row.shrink2(Vec2::new(10.0, 1.0));
+        ui.painter().rect_filled(row, 4.0, Color32::from_white_alpha(8));
+        if blocks.is_empty() {
+            let hint = if zooms { t!("Zooms", "Zooms") } else { t!("Velocidade e cortes", "Speed and cuts") };
+            let pal = theme::current_palette(ui.ctx());
+            let left = row.left_center() + Vec2::new(8.0, 0.0);
+            ui.painter().text(left, egui::Align2::LEFT_CENTER, hint, egui::FontId::proportional(10.5), pal.text_muted);
+        }
+        let to_x = |t: f64| row.min.x + (t / duration) as f32 * row.width();
+        let to_time = |x: f32| ((x - row.min.x) / row.width().max(1.0)) as f64 * duration;
+
+        for (i, (start, end, label, color)) in blocks.iter().enumerate() {
+            let what = if zooms { Picked::Zoom(i) } else { Picked::Pace(i) };
+            let rect = Rect::from_min_max(Pos2::new(to_x(*start), row.min.y), Pos2::new(to_x(*end).max(to_x(*start) + 6.0), row.max.y));
+            let response = ui.interact(rect, ui.scope_id().with(("block", zooms, i)), Sense::click_and_drag());
+            let grip_at = |x: f32| {
+                let edge = 7.0_f32.min(rect.width() / 3.0);
+                if x < rect.min.x + edge {
+                    Grip::Start
+                } else if x > rect.max.x - edge {
+                    Grip::End
+                } else {
+                    Grip::Whole
+                }
+            };
+            if let Some(pos) = response.hover_pos().filter(|_| !self.busy) {
+                ui.ctx().set_cursor_icon(match grip_at(pos.x) {
+                    Grip::Whole => egui::CursorIcon::Grab,
+                    _ => egui::CursorIcon::ResizeHorizontal,
+                });
+            }
+            if (response.clicked() || response.drag_started()) && !self.busy {
+                self.pause_playback(ui.ctx());
+                self.picked = Some(what);
+                if response.clicked() {
+                    self.playhead = (start + end) / 2.0;
+                    self.request_frame(ui.ctx(), self.playhead);
+                }
+            }
+            if response.drag_started()
+                && !self.busy
+                && let Some(pos) = ui.input(|input| input.pointer.press_origin())
+            {
+                self.block_drag = Some(BlockDrag { what, grip: grip_at(pos.x), from: to_time(pos.x), span: (*start, *end) });
+            }
+            if response.dragged()
+                && let (Some(drag), Some(pos)) = (self.block_drag.filter(|d| d.what == what), response.interact_pointer_pos())
+            {
+                let room = (
+                    i.checked_sub(1).map_or(0.0, |p| blocks[p].1),
+                    blocks.get(i + 1).map_or(duration, |n| n.0),
+                );
+                let (start, end) = drag_span(drag.span, drag.grip, to_time(pos.x) - drag.from, room);
+                if zooms {
+                    (self.effects.zooms[i].start, self.effects.zooms[i].end) = (start, end);
+                } else {
+                    (self.effects.paces[i].start, self.effects.paces[i].end) = (start, end);
+                }
+            }
+            if response.drag_stopped() {
+                self.block_drag = None;
+            }
+            let picked = self.picked == Some(what);
+            let fill = if picked { *color } else { color.gamma_multiply(0.55) };
+            let painter = ui.painter_at(row);
+            painter.rect_filled(rect.shrink2(Vec2::new(0.5, 0.0)), 4.0, fill);
+            if picked {
+                painter.rect_stroke(rect.shrink(0.5), 4.0, Stroke::new(1.5, Color32::WHITE), StrokeKind::Inside);
+            }
+            ui.painter_at(rect.intersect(row)).text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                label,
+                egui::FontId::proportional(11.0),
+                if picked { theme::text_on(*color) } else { Color32::WHITE },
+            );
+        }
+    }
+
+    /// Draws the video as it will be exported. With a zoom picked and the video stopped, shows the
+    /// whole picture and what the zoom frames instead, and a click moves it.
+    fn effects_preview_ui(&mut self, ui: &mut egui::Ui, painter: &egui::Painter, response: &egui::Response, inner: Rect) {
+        let video = self.cropped_size();
+        let crop = self.crop();
+        let picture = self.effects.picture_size(video);
+        let size = Vec2::new(picture.0 as f32, picture.1 as f32);
+        let size = size * (inner.width() / size.x).min(inner.height() / size.y);
+        let stage = Rect::from_center_size(inner.center(), size);
+        let painter = painter.with_clip_rect(stage.intersect(painter.clip_rect()));
+
+        let aiming = self.picked_zoom().filter(|&i| !self.is_playing && !self.effects.zooms[i].follow);
+        let view = if aiming.is_some() { View::WHOLE } else { self.view_at(self.playhead) };
+        let to_screen = |p: (f32, f32)| {
+            let (x, y) = view.show(p);
+            stage.min + Vec2::new(x * size.x, y * size.y)
+        };
+        let whole = Rect::from_min_max(to_screen((0.0, 0.0)), to_screen((1.0, 1.0)));
+        let full_uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+
+        if let Some(background) = self.effects.background {
+            let k = (BACKDROP_SIDE as f32 / picture.0.max(picture.1) as f32).min(1.0);
+            let small = ((picture.0 as f32 * k) as u32, (picture.1 as f32 * k) as u32);
+            if !self.backdrop_tex.as_ref().is_some_and(|(b, s, _)| *b == background && *s == small) {
+                let image = background.paint(small, video);
+                let texture = ui.ctx().load_texture("video_backdrop", editor::texture_image(&image, 2048), TextureOptions::LINEAR);
+                self.backdrop_tex = Some((background, small, texture));
+            }
+            if let Some((_, _, texture)) = &self.backdrop_tex {
+                painter.image(texture.id(), whole, full_uv, Color32::WHITE);
+            }
+        }
+        let frame = Frame::new(self.effects.background, picture, video);
+        let (pw, ph) = (picture.0 as f32, picture.1 as f32);
+        let place = Rect::from_min_max(
+            to_screen((frame.x / pw, frame.y / ph)),
+            to_screen(((frame.x + frame.w) / pw, (frame.y + frame.h) / ph)),
+        );
+        if let Some(texture) = &self.preview_tex {
+            let uv = Rect::from_min_size(Pos2::new(crop.x, crop.y), Vec2::new(crop.w, crop.h));
+            let radius = (frame.radius / pw * whole.width()).clamp(0.0, 255.0) as u8;
+            painter.add(egui::epaint::RectShape::filled(place, radius, Color32::WHITE).with_texture(texture.id(), uv));
+        }
+
+        let spot = Place::new(&self.effects, crop, video);
+        let unit = whole.width().min(whole.height());
+        if let Some(track) = self.track.as_ref().filter(|_| self.effects.clicks) {
+            let [r, g, b] = motion::RING_COLOR;
+            let color = Color32::from_rgb(r, g, b);
+            for ring in motion::rings(track, &spot, self.playhead) {
+                painter.circle(
+                    to_screen(ring.center),
+                    ring.radius * unit,
+                    color.gamma_multiply(0.18 * ring.alpha),
+                    Stroke::new(motion::RING_WIDTH * unit, color.gamma_multiply(ring.alpha)),
+                );
+            }
+        }
+
+        if let Some(i) = aiming {
+            let zoom = self.effects.zooms[i];
+            let half = 0.5 / zoom.scale;
+            let center = spot.at(zoom.focus);
+            let center = (center.0.clamp(half, 1.0 - half), center.1.clamp(half, 1.0 - half));
+            let target = Rect::from_min_max(
+                to_screen((center.0 - half, center.1 - half)),
+                to_screen((center.0 + half, center.1 + half)),
+            );
+            dim_outside(&painter, stage, target, Color32::from_black_alpha(120));
+            painter.rect_stroke(target, 3.0, Stroke::new(2.0, self.accent), StrokeKind::Inside);
+            if response.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Move);
+            }
+            if (response.clicked() || response.dragged())
+                && !self.busy
+                && let Some(pos) = response.interact_pointer_pos()
+            {
+                let at = (pos - stage.min) / size;
+                self.effects.zooms[i].focus = spot.original((at.x.clamp(0.0, 1.0), at.y.clamp(0.0, 1.0)));
+            }
+            return;
+        }
+        if response.clicked() && !self.busy {
+            let ctx = ui.ctx().clone();
+            self.toggle_play(&ctx);
+        }
+    }
+
     /// Draws the video preview centered in the canvas, plus the interactive crop overlay if enabled.
     fn preview_canvas_ui(&mut self, ui: &mut egui::Ui) {
         let avail = ui.available_rect_before_wrap();
-        let sense = if self.crop_enabled {
+        let sense = if self.crop_enabled || self.picked_zoom().is_some() {
             Sense::click_and_drag()
         } else {
             Sense::click()
@@ -980,6 +1493,12 @@ impl VideoEditor {
         let pad = 18.0;
         let inner = avail.shrink(pad);
         if inner.width() <= 10.0 || inner.height() <= 10.0 {
+            return;
+        }
+
+        // While the crop is being adjusted, the video shows as it was recorded.
+        if !self.effects.is_empty() && (!self.crop_enabled || self.is_playing) {
+            self.effects_preview_ui(ui, &painter, &response, inner);
             return;
         }
 
@@ -1169,41 +1688,7 @@ impl VideoEditor {
             let c_rect = Rect::from_min_max(to_screen((cx, cy)), to_screen((cx + cw, cy + ch)));
             let mask = Color32::from_black_alpha(150);
 
-            // Top, bottom, left, right dimmed strips around `c_rect`
-            if c_rect.min.y > video_rect.min.y {
-                painter.rect_filled(
-                    Rect::from_min_max(video_rect.min, Pos2::new(video_rect.max.x, c_rect.min.y)),
-                    0.0,
-                    mask,
-                );
-            }
-            if c_rect.max.y < video_rect.max.y {
-                painter.rect_filled(
-                    Rect::from_min_max(Pos2::new(video_rect.min.x, c_rect.max.y), video_rect.max),
-                    0.0,
-                    mask,
-                );
-            }
-            if c_rect.min.x > video_rect.min.x {
-                painter.rect_filled(
-                    Rect::from_min_max(
-                        Pos2::new(video_rect.min.x, c_rect.min.y),
-                        Pos2::new(c_rect.min.x, c_rect.max.y),
-                    ),
-                    0.0,
-                    mask,
-                );
-            }
-            if c_rect.max.x < video_rect.max.x {
-                painter.rect_filled(
-                    Rect::from_min_max(
-                        Pos2::new(c_rect.max.x, c_rect.min.y),
-                        Pos2::new(video_rect.max.x, c_rect.max.y),
-                    ),
-                    0.0,
-                    mask,
-                );
-            }
+            dim_outside(painter, video_rect, c_rect, mask);
 
             // Rule of thirds lines
             let grid_stroke = Stroke::new(1.0, Color32::from_white_alpha(70));
@@ -1414,7 +1899,7 @@ impl VideoEditor {
             kit::divider_v(ui, 18.0);
 
             // Timecode readout
-            let clip_dur = (self.trim_end - self.trim_start).max(0.0) / self.speed.max(0.1);
+            let clip_dur = motion::playing_time(&motion::pieces(self.trim_start, self.trim_end, self.speed, &self.effects.paces));
             ui.label(
                 kit::semibold(format!(
                     "{} / {}",
@@ -1435,26 +1920,32 @@ impl VideoEditor {
                 ),
             );
 
-            // Right-aligned system player button
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if kit::small_ghost_button(
-                    ui,
-                    Some(Icon::ExternalOpen),
-                    t!("Abrir no player", "Open in player"),
-                    false,
-                )
-                .on_hover_text(t!(
-                    "Abre o vídeo no reprodutor padrão do sistema com som e taxa máxima de quadros.",
-                    "Opens the video in the default media player with full audio and frame rate."
-                ))
-                .clicked()
-                {
-                    crate::platform::open(&self.path);
-                }
-            });
+            // Right-aligned system player button, where it fits (the top bar has one too)
+            if ui.available_width() > 130.0 {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if kit::small_ghost_button(
+                        ui,
+                        Some(Icon::ExternalOpen),
+                        t!("Abrir no player", "Open in player"),
+                        false,
+                    )
+                    .on_hover_text(t!(
+                        "Abre o vídeo no reprodutor padrão do sistema com som e taxa máxima de quadros.",
+                        "Opens the video in the default media player with full audio and frame rate."
+                    ))
+                    .clicked()
+                    {
+                        crate::platform::open(&self.path);
+                    }
+                });
+            }
         });
 
         ui.add_space(6.0);
+
+        // Zooms and speed changes
+        self.lane_ui(ui, true);
+        self.lane_ui(ui, false);
 
         // Row 2: Visual Filmstrip Timeline bar (56px tall + 12px top/bottom handle margin)
         self.filmstrip_bar_ui(ui, &ctx);
@@ -1687,6 +2178,64 @@ impl VideoEditor {
     }
 }
 
+/// Adds the suggested zooms that don't get in the way of the ones already there.
+fn add_suggested(zooms: &mut Vec<Zoom>, suggested: Vec<Zoom>) {
+    let own = spans_of_zooms(zooms);
+    zooms.extend(suggested.into_iter().filter(|z| own.iter().all(|s| z.end <= s.0 || z.start >= s.1)));
+    zooms.sort_by(|a, b| a.start.total_cmp(&b.start));
+}
+
+fn spans_of_zooms(zooms: &[Zoom]) -> Vec<(f64, f64)> {
+    zooms.iter().map(|z| (z.start, z.end)).collect()
+}
+
+fn spans_of_paces(paces: &[Pace]) -> Vec<(f64, f64)> {
+    paces.iter().map(|p| (p.start, p.end)).collect()
+}
+
+fn pace_label(speed: Option<f64>) -> String {
+    speed.map_or_else(|| t!("Cortar", "Cut").to_owned(), |s| format!("{s}×"))
+}
+
+/// Room for a new block of up to `length` seconds from `at`, between the ones already there (in
+/// order). Near the end of the video, it starts earlier.
+fn free_span(taken: &[(f64, f64)], at: f64, length: f64, duration: f64) -> Option<(f64, f64)> {
+    let at = at.min(duration - length).max(0.0);
+    if let Some(inside) = taken.iter().find(|s| at >= s.0 && at < s.1) {
+        // The playhead is on a block: the new one goes right after it.
+        return (duration - inside.1 >= motion::MIN_ZOOM).then(|| free_span(taken, inside.1, length.min(duration - inside.1), duration))?;
+    }
+    let next = taken.iter().map(|s| s.0).filter(|s| *s >= at).fold(duration, f64::min);
+    let end = (at + length).min(next);
+    (end - at >= motion::MIN_ZOOM - 1e-9).then_some((at, end))
+}
+
+/// The stretch of a block after dragging `grip` by `by` seconds, kept inside `room`.
+fn drag_span((start, end): (f64, f64), grip: Grip, by: f64, room: (f64, f64)) -> (f64, f64) {
+    let least = motion::MIN_ZOOM.min(end - start);
+    match grip {
+        Grip::Start => ((start + by).min(end - least).max(room.0), end),
+        Grip::End => (start, (end + by).max(start + least).min(room.1)),
+        Grip::Whole => {
+            let by = by.min(room.1 - end).max(room.0 - start);
+            (start + by, end + by)
+        }
+    }
+}
+
+/// Darkens the part of `whole` around `kept`.
+fn dim_outside(painter: &egui::Painter, whole: Rect, kept: Rect, color: Color32) {
+    let strips = [
+        Rect::from_min_max(whole.min, Pos2::new(whole.max.x, kept.min.y)),
+        Rect::from_min_max(Pos2::new(whole.min.x, kept.max.y), whole.max),
+        Rect::from_min_max(Pos2::new(whole.min.x, kept.min.y), Pos2::new(kept.min.x, kept.max.y)),
+        Rect::from_min_max(Pos2::new(kept.max.x, kept.min.y), Pos2::new(whole.max.x, kept.max.y)),
+    ];
+    for strip in strips.into_iter().filter(|s| s.is_positive()) {
+        painter.rect_filled(strip, 0.0, color);
+    }
+}
+
 /// Formats seconds as `MM:SS.d` (e.g., `00:02.4`).
 fn format_timecode(secs: f64) -> String {
     let s = secs.max(0.0);
@@ -1769,6 +2318,36 @@ mod tests {
         assert_eq!(format_timecode(0.0), "00:00.0");
         assert_eq!(format_timecode(2.44), "00:02.4");
         assert_eq!(format_timecode(65.2), "01:05.2");
+    }
+
+    #[test]
+    fn new_blocks_fit_between_the_others() {
+        assert_eq!(free_span(&[], 2.0, 3.0, 10.0), Some((2.0, 5.0)));
+        assert_eq!(free_span(&[], 9.5, 3.0, 10.0), Some((7.0, 10.0)), "near the end it starts earlier");
+        assert_eq!(free_span(&[], 0.0, 3.0, 2.0), Some((0.0, 2.0)), "a short video gets a short one");
+        let taken = [(1.0, 3.0), (4.0, 6.0)];
+        assert_eq!(free_span(&taken, 2.0, 3.0, 10.0), Some((3.0, 4.0)));
+        assert_eq!(free_span(&taken, 5.0, 3.0, 10.0), Some((6.0, 9.0)));
+        assert_eq!(free_span(&[(0.0, 10.0)], 5.0, 3.0, 10.0), None);
+        assert_eq!(free_span(&[(1.0, 3.0), (3.2, 10.0)], 2.0, 3.0, 10.0), None);
+    }
+
+    #[test]
+    fn suggested_zooms_keep_the_ones_added_by_hand() {
+        let zoom = |start, end, scale| Zoom { start, end, scale, focus: (0.5, 0.5), follow: true };
+        let mut zooms = vec![zoom(4.0, 6.0, 3.0)];
+        add_suggested(&mut zooms, vec![zoom(1.0, 3.0, 1.8), zoom(5.0, 7.0, 1.8), zoom(8.0, 9.0, 1.8)]);
+        assert_eq!(zooms, vec![zoom(1.0, 3.0, 1.8), zoom(4.0, 6.0, 3.0), zoom(8.0, 9.0, 1.8)]);
+    }
+
+    #[test]
+    fn dragging_a_block_stays_between_its_neighbors() {
+        let room = (1.0, 8.0);
+        assert_eq!(drag_span((3.0, 5.0), Grip::Whole, 10.0, room), (6.0, 8.0));
+        assert_eq!(drag_span((3.0, 5.0), Grip::Whole, -10.0, room), (1.0, 3.0));
+        assert_eq!(drag_span((3.0, 5.0), Grip::Start, 9.0, room), (4.5, 5.0));
+        assert_eq!(drag_span((3.0, 5.0), Grip::End, -9.0, room), (3.0, 3.5));
+        assert_eq!(drag_span((3.0, 5.0), Grip::End, 9.0, room), (3.0, 8.0));
     }
 
     #[test]

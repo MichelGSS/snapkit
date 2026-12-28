@@ -14,6 +14,10 @@ use std::process::Command;
 mod windows;
 #[cfg(windows)]
 pub use windows::*;
+#[cfg(windows)]
+mod windows_parts;
+#[cfg(windows)]
+pub use windows_parts::Parts;
 
 #[cfg(target_os = "macos")]
 mod macos;
@@ -27,6 +31,33 @@ pub use linux::*;
 
 /// Rectangle in pixels: (left, top, right, bottom).
 pub type PxRect = (i32, i32, i32, i32);
+
+/// Whether the point is inside the rectangle.
+pub fn rect_contains(r: PxRect, (x, y): (i32, i32)) -> bool {
+    x >= r.0 && x < r.2 && y >= r.1 && y < r.3
+}
+
+/// Finding the parts of a window (panels, buttons) only exists on Windows for now.
+#[cfg(not(windows))]
+pub struct Parts;
+
+#[cfg(not(windows))]
+impl Parts {
+    pub const AVAILABLE: bool = false;
+
+    pub fn new(_skip: isize) -> Self {
+        Self
+    }
+
+    pub fn at(&self, _window: PxRect, _point: (i32, i32)) -> Vec<PxRect> {
+        Vec::new()
+    }
+}
+
+/// Connects the output to the console that started the program. Only Windows needs it, because
+/// there a program with windows starts without a console.
+#[cfg(not(windows))]
+pub fn attach_console() {}
 
 /// What a second copy of SnapKit asks the one already running to do.
 #[derive(Clone, Copy, Debug, PartialEq)]

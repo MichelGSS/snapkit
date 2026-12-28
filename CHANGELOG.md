@@ -4,14 +4,33 @@ All notable changes to SnapKit are listed here. The project follows [Semantic Ve
 
 ## [Unreleased]
 
+### Added
+
+- **Automatic zooms** in the video editor: **Auto zoom** gets closer where you clicked and follows the pointer. Zooms can also be added, moved, and resized by hand above the filmstrip.
+- **Background** for recordings: a colored background with a margin, rounded corners, and a shadow, in the original shape, 16:9, 1:1, or 9:16.
+- **Highlight clicks** after recording, and **+ Speed up** and **+ Cut out** for a single stretch of the video.
+- Videos recorded from this version on have a small `.cursor.json` file next to them, with the path of the pointer and the clicks inside the recorded area. It stays on the computer and is deleted with the video.
+- **Direct region capture**: **Preferences** > **Capture** now has three choices for what happens after choosing the region: annotate right there (as before), capture right away (copied and kept in the library, nothing opens), or adjust the area first and open it in the editor. The earlier choice is kept: with quick annotation off, it is the last one.
+- **Repeat last region**: captures the area of the last region capture again, in the same place. It's a button in the top bar and an item in the tray menu, with an optional global shortcut. The region is kept after SnapKit closes.
+- **Parts of a window** (Windows): during a region capture, the mouse wheel outlines a panel, a button, or another part of the window under the pointer, and a click captures it.
+- **Smart eraser**: covers an area and continues the background over it, including gradients and straight lines.
+- **File names**: new captures and recordings can be named with the date, the time, the window title, and an automatic number, such as `login-01.png`. Set it in **Preferences** > **Capture**.
+- **`snapkit --capture`**: takes a screenshot from a script without opening a window, with options for the area, delay, pointer, folder, and file name.
+
 ### Changed
 
-- **Auto-redact** covers what it finds with solid black bars instead of Blur or Pixelate, whatever the active tool. A bar keeps nothing of what is underneath, at any text size. The bars are filled rectangles: they can still be moved, resized, recolored or deleted, and one undo removes them all.
-- **Blur** and **Pixelate** get stronger as the area gets larger. The strength used to be fixed, so text of about 40 px or more could still be read. Small areas look much as before. Blurring a large area is also faster while you drag it.
+- **Screen recording** on Windows is smoother: areas inside one monitor reach 60 frames per second, where the earlier method got about half with a lot of movement. Colors are also closer to the screen.
+- Edited videos are saved with more detail.
+- **Auto-redact** covers what it finds with a very strong blur, whatever the active tool. The covered areas can still be moved, resized or deleted, and one undo removes them all.
+- **Blur** and **Pixelate** are now safe for private data. They are drawn from the colors around the area and not from what is underneath, so nothing of the original stays in the copied or saved image. Images exported with earlier versions don't change; to replace one, open the capture from the library and save it again.
 
 ### Fixed
 
-- **Blur** and **Pixelate** no longer leave a readable letter or stroke at the edge of the area.
+- **Create GIF** applies the crop and the speed chosen in the video editor. It used to ignore them.
+- Sound and picture are aligned by the computer's clock. They could be up to about a tenth of a second apart.
+- **Auto-redact** finds values written right after their label with no space, such as `CPF:123.456.789-09`, and addresses separated only by a comma or semicolon.
+- **Auto-redact** finds email addresses whose `@` the text recognition reads as `O` or `©`, which happens in small text such as window titles.
+- Annotations drawn by dragging start exactly where the mouse button went down. They used to start a few pixels later, so a cover could leave the first letter showing.
 - Annotating a **GIF** from the library no longer replaces the animation with a still image. The GIF opens as its first frame, as before, and the annotations are saved as a new PNG capture.
 - Two library files created in the same second no longer share a thumbnail and annotation layers when their formats differ (a PNG and a GIF, for example).
 - A thumbnail that can't be written no longer prevents the editable annotations of a capture from being saved. The error is still reported.

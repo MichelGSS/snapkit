@@ -325,16 +325,15 @@ pub fn foreground_window_title() -> String {
     foreground_window_title_except(0)
 }
 
-/// Title of the foreground window, ignoring `skip` (our own window). Without the Screen Recording
+/// Title of the window in use. When that is one of ours (the capture started from a button) and
+/// `skip` is set, it's the one right behind. Without the Screen Recording
 /// permission macOS hides window titles; the program name is used then.
 pub fn foreground_window_title_except(skip: isize) -> String {
     let Some(pid) = frontmost_pid() else { return String::new() };
-    if skip != 0 && pid == own_pid() {
-        return String::new();
-    }
+    let ours = skip != 0 && pid == own_pid();
     window_list()
         .into_iter()
-        .find(|w| w.pid == pid)
+        .find(|w| if ours { w.pid != pid } else { w.pid == pid })
         .map(|w| if w.title.is_empty() { w.owner } else { w.title })
         .unwrap_or_default()
 }

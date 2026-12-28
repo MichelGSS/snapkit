@@ -1,6 +1,6 @@
 ---
 title: "Opções de linha de comando"
-description: "Consulte as opções que iniciam uma captura, fazem um autoteste ou encerram o SnapKit por script e as variáveis de ambiente que ele lê."
+description: "Consulte as opções que fazem uma captura por script, executam um autoteste ou encerram o SnapKit e as variáveis de ambiente que ele lê."
 ---
 
 O SnapKit aceita algumas opções, úteis para atalhos, scripts e testes. O programa é `snapkit.exe` no Windows e `snapkit` no macOS e no Linux.
@@ -10,6 +10,7 @@ O SnapKit aceita algumas opções, úteis para atalhos, scripts e testes. O prog
 | *(nenhuma)* | Abre a janela do SnapKit. |
 | `--minimized` | Inicia oculto na bandeja do sistema, ou na barra de menus no macOS. O SnapKit usa essa opção quando inicia junto com a sessão. |
 | `--select` | Abre diretamente em uma captura de região. |
+| `--capture` | Faz uma captura de tela e encerra sem abrir uma janela. Consulte [Capturar sem abrir uma janela](#capturar-sem-abrir-uma-janela). |
 | `--test-capture <file.png>` | Captura o monitor sob o ponteiro, com o ponteiro incluído, salva em `<file.png>` e encerra sem abrir uma janela. O código de saída é `0` em caso de sucesso e `1` em caso de erro. |
 | `--self-check` | Mostra a versão, o FFmpeg e o codificador H.264 em uso e os motores de OCR disponíveis e, em seguida, encerra. |
 | `--quit` | Pede que a cópia do SnapKit em execução seja encerrada. |
@@ -22,7 +23,41 @@ Apenas um SnapKit é executado por vez. Iniciá-lo de novo afeta a cópia que j�
 
 Cópias com [pastas de preferências](/pt/docs/reference/files-and-folders) diferentes contam como cópias diferentes.
 
+## Capturar sem abrir uma janela
+
+`--capture` salva uma captura de tela e mostra o caminho completo do arquivo. Funciona com o SnapKit aberto ou fechado e não adiciona a imagem à biblioteca. Sem outras opções, captura o monitor em que o ponteiro está e salva na pasta atual.
+
+| Opção | O que ela faz |
+|---|---|
+| `--region <x,y,largura,altura>` | Captura esta área, em pixels da tela. O canto superior esquerdo do monitor principal é `0,0`, e os monitores à esquerda ou acima dele têm valores negativos. O tamanho mínimo é de 4 × 4 pixels. |
+| `--region last` | Captura a área da última captura de região feita no SnapKit. |
+| `--all-screens` | Captura todos os monitores em uma única imagem. |
+| `--delay <segundos>` | Espera antes da captura, até 3.600 segundos. |
+| `--cursor` | Inclui o ponteiro do mouse. |
+| `--output <arquivo>` | Salva neste arquivo e o substitui, se já existir. |
+| `--folder <pasta>` | Salva um arquivo novo nesta pasta, que é criada se necessário. Nunca substitui um arquivo. |
+| `--name <nome>` | O nome do arquivo novo, com os mesmos [marcadores](/pt/docs/reference/preferences#marcadores-do-nome-de-arquivo) das Preferências. Sem essa opção, o SnapKit usa o nome definido nas Preferências. |
+
+A extensão define o formato: `.png`, `.jpg`, `.jpeg`, `.webp`, `.bmp` ou `.pdf`. Em `--name`, a extensão é opcional e o padrão é PNG. Use `--output`, ou `--folder` e `--name`.
+
+| Código de saída | Significado |
+|---|---|
+| `0` | O arquivo foi salvo. |
+| `1` | A captura falhou ou não foi possível salvar o arquivo. |
+| `2` | Falta o valor de uma opção ou ela não é válida. |
+
+<Callout type="info">
+No Windows, o PowerShell não espera programas que têm janela, e o SnapKit é um deles. Para que um script espere, leia o caminho e receba o código de saída em `$LASTEXITCODE`, acrescente `| Write-Output` ao comando.
+</Callout>
+
 ## Exemplos
+
+Capturar uma área de 1280 × 720 pixels em arquivos numerados, `login-01.png`, `login-02.png` e assim por diante:
+
+```powershell
+$snapkit = "$env:LOCALAPPDATA\Programs\SnapKit\snapkit.exe"
+$file = & $snapkit --capture --region 0,0,1280,720 --folder shots --name "login-{nn}" | Write-Output
+```
 
 Iniciar uma captura de região a partir de um atalho na área de trabalho ou de um lançador:
 
@@ -46,4 +81,5 @@ Verificar se a captura de tela funciona em um computador, por exemplo depois de 
 
 ## Relacionados
 
+- [Manter as capturas da documentação atualizadas](/pt/docs/how-to/keep-screenshots-up-to-date)
 - [Compilar o SnapKit a partir do código-fonte](/pt/docs/how-to/build-from-source)

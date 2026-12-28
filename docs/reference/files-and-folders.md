@@ -18,6 +18,7 @@ If an older version saved recordings in a `SnapKit` folder inside your Videos fo
 | `<name>.base.png` | The original capture, without annotations, covers, crops, or cuts. Present only for captures you annotated or edited. |
 | `<name>.snap.json` | The annotations of that capture, so they stay editable. Present together with `.base.png`. |
 | `<name>.mp4`, `<name>.gif` | Recordings, clips, and GIFs |
+| `<name>.cursor.json` | Where the pointer was and where you clicked during that recording, inside the recorded area. The video editor uses it to suggest zooms and to highlight clicks. You can delete it; the video stays as it is. |
 | `.miniaturas` | Thumbnails |
 | `index.json` | Titles, dates, sizes, tags, and favorites |
 
@@ -25,6 +26,8 @@ If an older version saved recordings in a `SnapKit` folder inside your Videos fo
 > A `.base.png` file shows everything you covered or removed in the editor. If you sync, zip, or share the whole library folder, those originals go with it. To share an image, copy or export it from SnapKit.
 
 ## File names
+
+These are the default names. You can change them in [Preferences](preferences.md#file-name-placeholders).
 
 | File | Name pattern | Example |
 |---|---|---|
@@ -43,7 +46,7 @@ Copy the whole `SnapKit` folder in your Pictures folder, including the `.miniatu
 When SnapKit starts, it matches the index with the folder:
 
 - Captures whose file is gone are removed from the list.
-- PNG, MP4, and GIF files named like a capture, such as `2026-11-10_14-05-32.png`, are added to the list. Files with other names are ignored.
+- PNG, MP4, and GIF files named like a capture, such as `2026-11-10_14-05-32.png`, are added to the list. Files you named another way in Preferences are added too, as long as their thumbnail is still in `.miniaturas`. Other files are ignored.
 - An index that can't be read is kept as `index.json.bad`, and SnapKit creates a new one.
 
 ## Remove everything

@@ -93,6 +93,8 @@ impl Entry {
 pub struct Library {
     dir: PathBuf,
     entries: Vec<Entry>,
+    /// How new files are named; see [`crate::naming`].
+    pub name_template: String,
 }
 
 impl Library {
@@ -126,7 +128,7 @@ impl Library {
             },
         };
         entries.retain(|e| is_plain_file_name(&e.file) && dir.join(&e.file).is_file());
-        let mut library = Self { dir, entries };
+        let mut library = Self { dir, entries, name_template: crate::naming::DEFAULT_TEMPLATE.to_owned() };
         if library.recover_lost_files() {
             library.save_index();
         }
@@ -136,23 +138,27 @@ impl Library {
     /// Adds the captures in the folder that aren't in the index. Returns `true` if any was added.
     fn recover_lost_files(&mut self) -> bool {
         let Ok(files) = std::fs::read_dir(&self.dir) else { return false };
+        // A capture is known by its name, or by its thumbnail when the name was chosen by the user.
+        let is_capture = |name: &str| capture_time(name).is_some() || (is_plain_file_name(name) && self.thumb_path(name).is_file());
         let mut lost: Vec<Entry> = files
             .flatten()
             .filter_map(|f| f.file_name().into_string().ok())
-            .filter(|name| !is_sidecar_name(name) && capture_time(name).is_some() && !self.entries.iter().any(|e| &e.file == name))
+            .filter(|name| !is_sidecar_name(name) && is_capture(name) && !self.entries.iter().any(|e| &e.file == name))
             .filter_map(|file| {
-                let (y, mo, d, h, mi) = capture_time(&file)?;
                 let full_path = self.dir.join(&file);
                 if !full_path.is_file() {
                     return None;
                 }
+                let when = match capture_time(&file) {
+                    Some((y, mo, d, h, mi)) => format!("{d}/{mo}/{y} {h}:{mi}"),
+                    None => format_when(local_time_of(full_path.metadata().ok()?.modified().ok()?)),
+                };
                 let is_mp4 = Path::new(&file).extension().is_some_and(|e| e.eq_ignore_ascii_case("mp4"));
                 let (width, height) = if is_mp4 {
                     (0, 0)
                 } else {
                     image::image_dimensions(&full_path).ok()?
                 };
-                let when = format!("{d}/{mo}/{y} {h}:{mi}");
                 Some(Entry {
                     file,
                     when,
@@ -169,8 +175,8 @@ impl Library {
             return false;
         }
         self.entries.append(&mut lost);
-        // The names are the capture time, so this is newest first, like the index.
-        self.entries.sort_by(|a, b| capture_sort_key(&b.file).cmp(&capture_sort_key(&a.file)));
+        // Newest first, like the index.
+        self.entries.sort_by_cached_key(|e| std::cmp::Reverse(capture_sort_key(&e.file, &e.when)));
         true
     }
 
@@ -243,6 +249,9 @@ impl Library {
     }
 
     pub fn remove_layers(&self, file: &str) {
+        if file.to_ascii_lowercase().ends_with(".mp4") {
+            let _ = std::fs::remove_file(crate::motion::Track::path_for(&self.path(file)));
+        }
         // Deleting a GIF or a video must not take the layers of a PNG capture with the same name.
         if !is_png(Path::new(file)) && self.path(file).with_extension("png").exists() {
             return;
@@ -329,19 +338,14 @@ impl Library {
             || ["png", "mp4", "gif"].iter().any(|ext| self.path(&format!("{stem}.{ext}")).exists())
             || self.path(&format!("{stem}.snap.json")).exists()
             || self.path(&format!("{stem}.base.png")).exists()
+            || self.path(&format!("{stem}.cursor.json")).exists()
     }
 
-    /// Reserves a unique `<YYYY-MM-DD_HH-MM-SS>.<ext>` name without modifying the index.
-    pub fn reserve_name(&self, now: LocalTime, ext: &str) -> String {
+    /// Reserves a unique name, made from the template, without modifying the index.
+    pub fn reserve_name(&self, now: LocalTime, title: &str, ext: &str) -> String {
         let ext = ext.trim_start_matches('.');
-        let (y, mo, d, h, mi, s) = now;
-        let base = format!("{y:04}-{mo:02}-{d:02}_{h:02}-{mi:02}-{s:02}");
-        let mut stem = base.clone();
-        let mut n = 2;
-        while self.name_in_use(&stem) {
-            stem = format!("{base}_{n}");
-            n += 1;
-        }
+        let existing = self.entries.iter().filter_map(|e| Path::new(&e.file).file_stem()?.to_str());
+        let stem = crate::naming::new_stem(&self.name_template, now, title, existing, |stem| self.name_in_use(stem));
         format!("{stem}.{ext}")
     }
 
@@ -361,10 +365,8 @@ impl Library {
         height: u32,
         duration_secs: f32,
     ) -> String {
-        let file = self.reserve_name(now, ext);
-        let (_, mo, d, h, mi, _) = now;
-        let y = now.0;
-        let when = format!("{d:02}/{mo:02}/{y:04} {h:02}:{mi:02}");
+        let file = self.reserve_name(now, &title, ext);
+        let when = format_when(now);
         self.entries.insert(
             0,
             Entry {
@@ -392,8 +394,7 @@ impl Library {
         height: u32,
         duration_secs: f32,
     ) {
-        let (y, mo, d, h, mi, _) = now;
-        let when = format!("{d:02}/{mo:02}/{y:04} {h:02}:{mi:02}");
+        let when = format_when(now);
         if let Some(e) = self.entries.iter_mut().find(|e| e.file == file) {
             e.when = when;
             e.title = title;
@@ -477,18 +478,64 @@ fn capture_time(name: &str) -> Option<(&str, &str, &str, &str, &str)> {
 }
 
 /// Chronological key `(timestamp, sequence_within_second)` so `..._10.png` sorts after `..._2.png`.
-fn capture_sort_key(name: &str) -> (&str, u64) {
-    if let Some(stem) = strip_media_ext(name)
-        && let Some((stamp, suffix)) = stem.split_at_checked(19)
+/// Files named by the user go by the date in the index, which has no seconds.
+fn capture_sort_key(file: &str, when: &str) -> (String, u64) {
+    if capture_time(file).is_some()
+        && let Some(stem) = strip_media_ext(file)
     {
-        let seq = if suffix.is_empty() {
-            1
-        } else {
-            suffix.strip_prefix('_').and_then(|n| n.parse::<u64>().ok()).unwrap_or(0)
-        };
-        return (stamp, seq);
+        let (stamp, suffix) = stem.split_at(19);
+        let seq = suffix.strip_prefix('_').and_then(|n| n.parse().ok()).unwrap_or(1);
+        return (stamp.to_owned(), seq);
     }
-    (name, 0)
+    let digits: Vec<&str> = when.split(['/', ' ', ':']).collect();
+    match digits[..] {
+        [d, mo, y, h, mi] => (format!("{y}-{mo}-{d}_{h}-{mi}"), 0),
+        _ => (String::new(), 0),
+    }
+}
+
+/// Date as shown in the library: "10/11/2026 02:45".
+fn format_when((y, mo, d, h, mi, _): LocalTime) -> String {
+    format!("{d:02}/{mo:02}/{y:04} {h:02}:{mi:02}")
+}
+
+/// Converts a file time to local time, with the time difference in effect now.
+fn local_time_of(time: std::time::SystemTime) -> LocalTime {
+    let seconds = |t: std::time::SystemTime| t.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+    let (y, mo, d, h, mi, s) = crate::platform::local_time();
+    let local_now = days_from_date(y as i64, mo as i64, d as i64) * 86400 + h as i64 * 3600 + mi as i64 * 60 + s as i64;
+    // Time zones are multiples of a quarter of an hour; this drops the second between the two reads.
+    let offset = ((local_now - seconds(std::time::SystemTime::now())) as f64 / 900.0).round() as i64 * 900;
+    let local = seconds(time) + offset;
+    let (y, mo, d) = date_from_days(local.div_euclid(86400));
+    let rest = local.rem_euclid(86400);
+    (y as u16, mo as u16, d as u16, (rest / 3600) as u16, (rest / 60 % 60) as u16, (rest % 60) as u16)
+}
+
+/// Days from 1970-01-01 to a date of the Gregorian calendar. The year is counted from March, so the
+/// extra day of leap years is the last one.
+fn days_from_date(y: i64, m: i64, d: i64) -> i64 {
+    let (y, m) = if m > 2 { (y, m - 3) } else { (y - 1, m + 9) };
+    365 * y + y.div_euclid(4) - y.div_euclid(100) + y.div_euclid(400) + (153 * m + 2) / 5 + d - 1 - 719_468
+}
+
+/// The opposite of [`days_from_date`].
+fn date_from_days(days: i64) -> (i64, i64, i64) {
+    let mut y = 1970 + days.div_euclid(366);
+    while days_from_date(y + 1, 1, 1) <= days {
+        y += 1;
+    }
+    let mut m = 1;
+    while m < 12 && days_from_date(y, m + 1, 1) <= days {
+        m += 1;
+    }
+    (y, m, days - days_from_date(y, m, 1) + 1)
+}
+
+/// Whether a file with this name, without the extension, would be taken for one of the files that
+/// go with a capture.
+pub fn is_reserved_stem(stem: &str) -> bool {
+    ["png", "mp4", "gif"].iter().any(|ext| is_sidecar_name(&format!("{stem}.{ext}")))
 }
 
 fn is_sidecar_name(file: &str) -> bool {
@@ -498,6 +545,7 @@ fn is_sidecar_name(file: &str) -> bool {
         || lower.ends_with(".png.tmp")
         || lower.ends_with(".tmp")
         || lower.ends_with(".snap.json")
+        || lower.ends_with(".cursor.json")
         || lower.ends_with(".video.mp4")
         || lower.ends_with(".tmp.mp4")
         || lower.ends_with(".tmp.gif")
@@ -766,6 +814,46 @@ mod tests {
 
     const T1: LocalTime = (2026, 11, 10, 2, 45, 12);
 
+    #[test]
+    fn captures_named_by_the_user_also_come_back() {
+        let dir = temp_dir("recover-named");
+        let mut lib = Library::open(dir.clone());
+        lib.name_template = "{title} {nn}".into();
+        let mut files = Vec::new();
+        for title in ["Login", "Login", "Home"] {
+            let file = lib.add(platform_now(), title.into(), 4, 4);
+            RgbaImage::new(4, 4).save(lib.path(&file)).unwrap();
+            lib.save_thumb(&file, &RgbaImage::new(4, 4));
+            files.push(file);
+        }
+        assert_eq!(files, ["Login 01.png", "Login 02.png", "Home 01.png"]);
+        RgbaImage::new(5, 5).save(dir.join("holiday.png")).unwrap();
+        std::fs::remove_file(dir.join(INDEX_FILE)).unwrap();
+        let lib = Library::open(dir.clone());
+        let mut back: Vec<&str> = lib.search("").iter().map(|e| e.file.as_str()).collect();
+        back.sort();
+        assert_eq!(back, ["Home 01.png", "Login 01.png", "Login 02.png"], "no foreign files");
+        let (y, mo, d, ..) = platform_now();
+        assert!(lib.search("")[0].when.starts_with(&format!("{d:02}/{mo:02}/{y:04} ")), "{}", lib.search("")[0].when);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn platform_now() -> LocalTime {
+        crate::platform::local_time()
+    }
+
+    #[test]
+    fn dates_convert_both_ways() {
+        assert_eq!(days_from_date(1970, 1, 1), 0);
+        assert_eq!(days_from_date(2000, 3, 1), 11017);
+        for days in (-1000..40000).step_by(13).chain([59, 60, 11015, 11016, 11017, 20818, 20819]) {
+            let (y, m, d) = date_from_days(days);
+            assert_eq!(days_from_date(y, m, d), days, "{y}-{m}-{d}");
+            assert!((1..=12).contains(&m) && (1..=31).contains(&d), "{y}-{m}-{d}");
+        }
+        assert_eq!(date_from_days(days_from_date(2024, 2, 29)), (2024, 2, 29));
+    }
+
     fn temp_dir(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("snapkit-test-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -843,8 +931,8 @@ mod tests {
 
     #[test]
     fn same_second_suffixes_sort_numerically() {
-        assert!(capture_sort_key("2026-11-10_02-45-12_2.png") > capture_sort_key("2026-11-10_02-45-12.png"));
-        assert!(capture_sort_key("2026-11-10_02-45-12_10.png") > capture_sort_key("2026-11-10_02-45-12_2.png"));
+        assert!(capture_sort_key("2026-11-10_02-45-12_2.png", "") > capture_sort_key("2026-11-10_02-45-12.png", ""));
+        assert!(capture_sort_key("2026-11-10_02-45-12_10.png", "") > capture_sort_key("2026-11-10_02-45-12_2.png", ""));
     }
 
     #[test]
@@ -915,11 +1003,11 @@ mod tests {
         let mut lib = Library::open(temp_dir("stems"));
         let gif = lib.add_media(T1, "gif", "Clip".into(), 10, 10, 1.0);
         assert_eq!(gif, "2026-11-10_02-45-12.gif");
-        assert_eq!(lib.reserve_name(T1, "png"), "2026-11-10_02-45-12_2.png", "in the index");
+        assert_eq!(lib.reserve_name(T1, "", "png"), "2026-11-10_02-45-12_2.png", "in the index");
         touch(&lib, "2026-11-10_02-45-12_2.mp4");
-        assert_eq!(lib.reserve_name(T1, "png"), "2026-11-10_02-45-12_3.png", "only in the folder");
+        assert_eq!(lib.reserve_name(T1, "", "png"), "2026-11-10_02-45-12_3.png", "only in the folder");
         touch(&lib, "2026-11-10_02-45-12_3.snap.json");
-        assert_eq!(lib.reserve_name(T1, "png"), "2026-11-10_02-45-12_4.png", "layers left behind");
+        assert_eq!(lib.reserve_name(T1, "", "png"), "2026-11-10_02-45-12_4.png", "layers left behind");
     }
 
     #[test]

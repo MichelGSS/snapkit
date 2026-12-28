@@ -257,9 +257,39 @@ fn trim_token(s: &str) -> &str {
     })
 }
 
+/// Mail services common enough for `nameOgmail.com` to be an address whose `@` was misread.
+const MAIL_DOMAINS: &[&str] = &[
+    "gmail.com", "googlemail.com", "hotmail.com", "hotmail.com.br", "outlook.com", "outlook.com.br",
+    "live.com", "msn.com", "yahoo.com", "yahoo.com.br", "icloud.com", "me.com", "proton.me",
+    "protonmail.com", "uol.com.br", "bol.com.br", "terra.com.br", "ig.com.br", "globo.com",
+];
+
+/// The name and domain of an address whose `@` the OCR read as something else. `©` and `®` are
+/// enough on their own, and `(d` before a common ending; the others only count right before a
+/// well-known mail domain.
+fn split_misread_email(s: &str) -> Option<(&str, &str)> {
+    if let Some(parts) = s.split_once(['©', '®']) {
+        return Some(parts);
+    }
+    if let Some(parts) = s.split_once("(d")
+        && [".com", ".com.br", ".br", ".net", ".org"].iter().any(|end| parts.1.ends_with(end))
+    {
+        return Some(parts);
+    }
+    MAIL_DOMAINS.iter().find_map(|domain| {
+        let start = s.len().checked_sub(domain.len())?;
+        if !s.is_char_boundary(start) || !s[start..].eq_ignore_ascii_case(domain) {
+            return None;
+        }
+        let local = ["(d", "(a", "(O", "(0", "(Q", "O", "0", "Q"].iter().find_map(|at| s[..start].strip_suffix(at))?;
+        // An uppercase word before the domain ("LOGO gmail.com") is not a name.
+        local.chars().any(|c| c.is_ascii_lowercase()).then_some((local, &s[start..]))
+    })
+}
+
 fn is_email(s: &str) -> bool {
     let s = trim_token(s).trim_end_matches('.');
-    let Some((local, domain)) = s.split_once('@') else { return false };
+    let Some((local, domain)) = s.split_once('@').or_else(|| split_misread_email(s)) else { return false };
     if local.is_empty() || domain.len() < 3 || domain.contains('@') {
         return false;
     }
@@ -390,6 +420,79 @@ fn is_api_key_or_token(s: &str) -> bool {
     false
 }
 
+/// Whether two neighboring words are an address whose `@` the OCR dropped: a name, a hole the size of
+/// a character, and a well-known mail domain. The hole can also come back as a loose parenthesis.
+fn is_email_without_at(name: &str, domain: &str, gap: f32, line_h: f32) -> bool {
+    let domain_only = trim_token(domain).trim_end_matches('.');
+    if !MAIL_DOMAINS.iter().any(|d| d.eq_ignore_ascii_case(domain_only)) {
+        return false;
+    }
+    let name = trim_token(name);
+    let valid = name.chars().any(|c| c.is_ascii_alphanumeric())
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || "._+-".contains(c));
+    // "ana.souza" is a name. An ordinary word ("visit gmail.com") needs a hole wider than a space.
+    let looks_like_name = name.chars().any(|c| c.is_ascii_digit() || "._+-".contains(c)) && !name.ends_with('.');
+    valid && (looks_like_name && (gap >= line_h * 0.5 || domain.starts_with('(')) || gap >= line_h * 0.75)
+}
+
+fn is_sensitive_value(s: &str) -> bool {
+    is_email(s) || is_ipv4(s) || is_cpf_or_cnpj(s) || is_api_key_or_token(s)
+}
+
+/// Splits what the OCR read as a single word because there was no space: `CPF:123.456.789-09` and
+/// `a@x.com;b@x.com`. The other rules can then tell the label from the value.
+fn split_glued_word(word: &WordBox, out: &mut Vec<WordBox>) {
+    let text = word.text.as_str();
+    if !is_sensitive_value(text) {
+        for (at, delimiter) in text.char_indices().filter(|(_, c)| matches!(c, ':' | '=' | ';' | ',' | '|')) {
+            let next = at + delimiter.len_utf8();
+            let (left, right) = (&text[..next], &text[next..]);
+            if trim_token(right).is_empty() {
+                break;
+            }
+            let labeled = matches!(delimiter, ':' | '=') && is_secret_label(left);
+            let first_right = right.split([';', ',', '|']).next().unwrap_or(right);
+            if labeled || is_sensitive_value(&text[..at]) || is_sensitive_value(right) || is_sensitive_value(first_right) {
+                let (left_end, right_start) = split_position(word, next);
+                let left = WordBox { w: left_end - word.x, text: left.to_owned(), ..word.clone() };
+                let right = WordBox { x: right_start, w: word.x + word.w - right_start, text: right.to_owned(), ..word.clone() };
+                out.push(left);
+                split_glued_word(&right, out);
+                return;
+            }
+        }
+        // The delimiter may have been misread or lost: `CPF-123.456.789-09`.
+        for (at, _) in text.char_indices().skip(2) {
+            let value = text[at..].trim_start_matches(|c: char| !c.is_alphanumeric() && c != '(' && c != '+');
+            if is_secret_label(&text[..at]) && is_sensitive_value(value) {
+                let (left_end, right_start) = split_position(word, text.len() - value.len());
+                out.push(WordBox { w: left_end - word.x, text: text[..at].to_owned(), ..word.clone() });
+                out.push(WordBox { x: right_start, w: word.x + word.w - right_start, text: value.to_owned(), ..word.clone() });
+                return;
+            }
+        }
+    }
+    out.push(word.clone());
+}
+
+/// Where the text before byte `at` ends and the rest begins, in pixels. The OCR only gives the
+/// rectangle of the whole word, so the position is an estimate, made for both fixed-width and
+/// proportional fonts. The two sides overlap by a character each way: covering part of the label is
+/// better than leaving a digit of the value visible.
+fn split_position(word: &WordBox, at: usize) -> (f32, f32) {
+    let proportional = |c: char| if "ijlftrI1.:;,|!'()[]-/ ".contains(c) { 0.5 } else { 1.0 };
+    let share = |width: &dyn Fn(char) -> f32| {
+        let total: f32 = word.text.chars().map(width).sum();
+        word.text[..at].chars().map(width).sum::<f32>() / total.max(1.0)
+    };
+    let (a, b) = (share(&|_| 1.0), share(&proportional));
+    let char_w = word.w / word.text.chars().count().max(1) as f32;
+    let left_end = (word.x + word.w * a.max(b) + char_w).min(word.x + word.w);
+    // Stays right of the start of the word, which keeps the reading order.
+    let right_start = (word.x + word.w * a.min(b) - char_w).max(word.x + char_w * 0.5);
+    (left_end, right_start)
+}
+
 fn is_secret_label(s: &str) -> bool {
     let clean = trim_token(s)
         .trim_end_matches([':', '='])
@@ -478,7 +581,11 @@ pub fn detect_sensitive_boxes(words: &[WordBox]) -> Vec<(f32, f32, f32, f32)> {
     let Some(line_h) = median(words.iter().map(|w| w.h).collect()) else {
         return Vec::new();
     };
-    let mut sorted: Vec<&WordBox> = words.iter().collect();
+    let mut split = Vec::with_capacity(words.len());
+    for word in words {
+        split_glued_word(word, &mut split);
+    }
+    let mut sorted: Vec<&WordBox> = split.iter().collect();
     sorted.sort_by(|a, b| (a.y + a.h * 0.5).total_cmp(&(b.y + b.h * 0.5)));
     let mut rows: Vec<(f32, Vec<&WordBox>)> = Vec::new();
     for w in sorted {
@@ -501,20 +608,32 @@ pub fn detect_sensitive_boxes(words: &[WordBox]) -> Vec<(f32, f32, f32, f32)> {
         (x1, y1, x2, y2)
     };
 
+    // The value after a label. The OCR sometimes misses the first character of the value, so after
+    // a gap wider than a space the bar starts next to the label.
+    let value_box = |label: &WordBox, value: &[&WordBox]| -> (f32, f32, f32, f32) {
+        let mut b = span_box(value);
+        let label_end = label.x + label.w;
+        if (line_h * 0.75..line_h * 1.4).contains(&(b.0 - label_end)) {
+            b.0 = b.0.min(label_end + line_h * 0.35);
+        }
+        b
+    };
+
     for (_, mut row) in rows {
         row.sort_by(|a, b| a.x.total_cmp(&b.x));
         let n = row.len();
 
         for i in 0..n {
             let t = row[i].text.as_str();
-            if is_email(t) || is_ipv4(t) || is_cpf_or_cnpj(t) || is_api_key_or_token(t) {
+            if is_sensitive_value(t) {
                 hits.push(span_box(&row[i..=i]));
             }
             // Split email across adjacent tokens (e.g. "user@" + "domain.com")
             if i + 1 < n && row[i + 1].x - (row[i].x + row[i].w) < line_h * 1.2 {
                 let pair = format!("{}{}", row[i].text, row[i + 1].text);
                 let token_email = is_email(&row[i].text) || is_email(&row[i + 1].text);
-                if !token_email && is_email(&pair) {
+                let gap = row[i + 1].x - (row[i].x + row[i].w);
+                if !token_email && (is_email(&pair) || is_email_without_at(&row[i].text, &row[i + 1].text, gap, line_h)) {
                     hits.push(span_box(&row[i..=i + 1]));
                 }
                 if i + 2 < n && row[i + 2].x - (row[i + 1].x + row[i + 1].w) < line_h * 1.2 {
@@ -546,7 +665,7 @@ pub fn detect_sensitive_boxes(words: &[WordBox]) -> Vec<(f32, f32, f32, f32)> {
                 if let Some(vi) = val_idx.take().filter(|&vi| vi < n) {
                     let mut end = vi;
                     while end + 1 < n && row[end + 1].x - (row[end].x + row[end].w) <= line_h * 2.5 && !starts_sensitive_label(&row, end + 1) { end += 1; }
-                    if !starts_sensitive_label(&row, vi) && !trim_token(&row[vi].text).is_empty() { hits.push(span_box(&row[vi..=end])); }
+                    if !starts_sensitive_label(&row, vi) && !trim_token(&row[vi].text).is_empty() { hits.push(value_box(row[vi - 1], &row[vi..=end])); }
                 } else if is_phone_label(t) && i + 1 < n {
                     let value = &row[i + 1];
                     let digits = value.text.trim();
@@ -571,7 +690,7 @@ pub fn detect_sensitive_boxes(words: &[WordBox]) -> Vec<(f32, f32, f32, f32)> {
                 if let Some(vi) = next_i.filter(|&vi| vi < n) {
                     let mut end = vi;
                     while end + 1 < n && row[end + 1].x - (row[end].x + row[end].w) <= line_h * 2.5 && !starts_sensitive_label(&row, end + 1) { end += 1; }
-                    if !starts_sensitive_label(&row, vi) && !trim_token(&row[vi].text).is_empty() { hits.push(span_box(&row[vi..=end])); }
+                    if !starts_sensitive_label(&row, vi) && !trim_token(&row[vi].text).is_empty() { hits.push(value_box(row[vi - 1], &row[vi..=end])); }
                 }
             }
 
@@ -1114,6 +1233,75 @@ mod tests {
     }
 
     #[test]
+    fn redact_value_glued_to_its_label_is_covered() {
+        for text in [
+            "Cpf:123.456.789-09", "CPF:12345678909", "CNPJ:11.222.333/0001-81", "Email:user@example.com", "Telefone:11987654321",
+            "Tel:(11)98765-4321", "Senha:abc", "senha=abc123", "Contato:user@example.com", "mailto:user@example.com",
+            "Doc:123.456.789-09", "Host:192.168.0.1:8080", "Cpf-:123.456.789-09",
+        ] {
+            let boxes = detect_sensitive_boxes(&[word(0, 0, text)]);
+            assert_eq!(boxes.len(), 1, "{text}");
+            // The value starts right after the first delimiter and must be covered to the end.
+            let value = (text.find([':', '=']).unwrap() + 1) as f32 * 10.0;
+            assert!(boxes[0].0 <= value, "{text}: {boxes:?}");
+            assert_eq!(boxes[0].2, text.len() as f32 * 10.0, "{text}");
+        }
+        // The colon read as a hyphen, or not read at all.
+        for text in ["Cpf-123.456.789-09", "Cpf123.456.789-09", "CNPJ.11.222.333/0001-81"] {
+            let boxes = detect_sensitive_boxes(&[word(0, 0, text)]);
+            let value = text.find(|c: char| c.is_ascii_digit()).unwrap() as f32 * 10.0;
+            assert!(boxes.len() == 1 && boxes[0].0 <= value && boxes[0].2 == text.len() as f32 * 10.0, "{text}: {boxes:?}");
+        }
+        // A long label stays visible, except for the safety margin.
+        assert!(detect_sensitive_boxes(&[word(0, 0, "Telefone:11987654321")])[0].0 >= 60.0);
+        // Both addresses of a list are covered.
+        let list = detect_sensitive_boxes(&[word(0, 0, "a.b@example.com;c.d@example.com;e@example.com")]);
+        assert_eq!((list[0].0, list.iter().map(|b| b.2).fold(0.0, f32::max)), (0.0, 450.0), "{list:?}");
+    }
+
+    #[test]
+    fn redact_glued_common_text_is_left_alone() {
+        for text in ["12:30", "https://example.com/about", "C:\\Temp\\a.txt", "Total:1.234,56", "Pedido:12345", "a,b,c", "std::vec", "Senha:", "0.8.1"] {
+            assert!(detect_sensitive_boxes(&[word(0, 0, text)]).is_empty(), "{text}");
+        }
+    }
+
+    #[test]
+    fn redact_email_with_misread_at_sign_is_covered() {
+        // The gap is the one Tesseract leaves in a window title.
+        let boxes = detect_sensitive_boxes(&[word(0, 0, "email"), word(6, 0, "ana.souzaO"), word(17, 0, "gmail.com")]);
+        assert_eq!(boxes, vec![(60.0, 3.0, 260.0, 17.0)]);
+        for text in ["ana.souza(dgmail.com", "ana.souza(dexample.com", "ana.souzaOgmail.com", "ana.souza©example.com", "ana®example.com", "anaQhotmail.com"] {
+            assert_eq!(detect_sensitive_boxes(&[word(0, 0, text)]).len(), 1, "{text}");
+        }
+        for text in ["gmail.com", "©example.com", "LOGOgmail.com", "©2026", "Ogmail.com"] {
+            assert!(detect_sensitive_boxes(&[word(0, 0, text)]).is_empty(), "{text}");
+        }
+        assert!(detect_sensitive_boxes(&[word(0, 0, "Acesse"), word(7, 0, "gmail.com")]).is_empty());
+        for text in ["load(data.len", "open(dir.path)"] {
+            assert!(detect_sensitive_boxes(&[word(0, 0, text)]).is_empty(), "{text}");
+        }
+    }
+
+    #[test]
+    fn redact_email_with_dropped_at_sign_is_covered() {
+        let boxes = detect_sensitive_boxes(&[word(0, 0, "email"), word(6, 0, "ana.souza"), word(16, 0, "gmail.com")]);
+        assert_eq!(boxes, vec![(60.0, 3.0, 250.0, 17.0)]);
+        let mut domain = word(16, 0, "(gmail.com");
+        domain.x = 154.0;
+        assert_eq!(detect_sensitive_boxes(&[word(6, 0, "ana.souza"), domain]).len(), 1);
+        assert!(detect_sensitive_boxes(&[word(0, 0, "ana.souza"), word(10, 0, "example.com")]).is_empty());
+    }
+
+    #[test]
+    fn redact_value_missing_its_first_character_is_covered_from_the_label() {
+        let mut value = word(5, 0, "23.456.789-09");
+        value.x = 52.0;
+        let boxes = detect_sensitive_boxes(&[word(0, 0, "Cpf:"), value]);
+        assert!(boxes.len() == 1 && boxes[0].0 < 46.0, "{boxes:?}");
+    }
+
+    #[test]
     fn languages_put_portuguese_and_english_first() {
         let dir = std::env::temp_dir().join(format!("snapkit-test-tess-{}", std::process::id()));
         let data = dir.join("tessdata");
@@ -1189,6 +1377,32 @@ three");
         low.y += 3.0;
         assert_eq!(layout(&[low, high]), "same line");
         assert_eq!(layout(&[]), "");
+    }
+
+    /// Covers what Auto-redact finds in each PNG of a folder: `SNAPKIT_REDACT_DIR=folder cargo test
+    /// redact_folder -- --ignored`. The results go to `folder/redacted`.
+    #[test]
+    #[ignore]
+    fn redact_folder() {
+        let dir = PathBuf::from(std::env::var("SNAPKIT_REDACT_DIR").expect("set SNAPKIT_REDACT_DIR"));
+        let out = dir.join("redacted");
+        std::fs::create_dir_all(&out).unwrap();
+        for path in std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.path()) {
+            if path.extension().is_none_or(|e| e != "png") {
+                continue;
+            }
+            let mut img = image::open(&path).unwrap().to_rgba8();
+            for w in recognize_sensitive_boxes(&img).unwrap() {
+                println!("  {:.0},{:.0} {:.0}x{:.0} {}", w.x, w.y, w.w, w.h, w.text);
+            }
+            let boxes = find_sensitive_regions(&img).unwrap();
+            for &(x1, y1, x2, y2) in &boxes {
+                let op = Op::Blur { a: (x1.floor(), y1.floor()), b: (x2.ceil(), y2.ceil()) };
+                render::apply(&mut img, &op, &crate::editor::default_font());
+            }
+            println!("{}: {} areas", path.file_name().unwrap().to_string_lossy(), boxes.len());
+            img.save(out.join(path.file_name().unwrap())).unwrap();
+        }
     }
 
     /// Reads an image file and prints the text, to judge the quality by eye:
@@ -1369,13 +1583,16 @@ three");
             let boxes = find_sensitive_regions(&img).unwrap();
             let mut ed = crate::editor::Editor::new(&Default::default(), img.clone(), Default::default());
             ed.apply_redactions(&boxes);
-            // Not a pixel of the values is left outside the bars, nor one of the labels under them.
+            // Not a pixel of the values is left uncovered, nor one of the labels covered.
             for (x, y, p) in img.enumerate_pixels() {
                 let (out, label) = (ed.image().get_pixel(x, y), labels.get_pixel(x, y));
-                assert!(p == label || out != p, "value visible at ({x}, {y}): {boxes:?}");
+                let covered = boxes.iter().any(|&(x1, y1, x2, y2)| {
+                    (x1.floor()..x2.ceil()).contains(&(x as f32)) && (y1.floor()..y2.ceil()).contains(&(y as f32))
+                });
+                assert!(p == label || covered, "value visible at ({x}, {y}): {boxes:?}");
                 assert!(label.0 == paper || out == label, "label covered at ({x}, {y}): {boxes:?}");
             }
-            let mut covered = vec![("bars", ed.image().clone()), ("blur", img.clone()), ("pixelate", img.clone())];
+            let mut covered = vec![("redact", ed.image().clone()), ("blur", img.clone()), ("pixelate", img.clone())];
             for &(a, b) in &values {
                 render::apply(&mut covered[1].1, &Op::Blur { a, b }, &font);
                 render::apply(&mut covered[2].1, &Op::Pixelate { a, b }, &font);
@@ -1389,19 +1606,19 @@ three");
                     _ => text.contains(|c: char| c.is_ascii_digit()),
                 };
                 assert!(!leaked, "digits read, {what}: {text}");
-                if *what != "bars" {
+                if *what != "redact" {
                     labels_read(&text);
                 }
             }
-            // A thick black bar confuses Tesseract about the tiny text beside it, though the label is
-            // whole (checked above): the labels are read with the bars painted in the background color.
-            let mut without_bars = ed.image().clone();
+            // The blotches confuse Tesseract about the tiny text beside them, though the label is whole
+            // (checked above): the labels are read with the areas painted in the background color.
+            let mut cleared = ed.image().clone();
             for &(x1, y1, x2, y2) in &boxes {
                 let (a, b) = ((x1.floor(), y1.floor()), (x2.ceil(), y2.ceil()));
                 let op = Op::Rect { a, b, color: paper, width: 1.0, filled: true, dashed: false, angle: 0.0, radius: 0.0 };
-                render::apply(&mut without_bars, &op, &font);
+                render::apply(&mut cleared, &op, &font);
             }
-            labels_read(&read("labels", &without_bars));
+            labels_read(&read("labels", &cleared));
         }
     }
 }

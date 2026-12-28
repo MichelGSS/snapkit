@@ -45,6 +45,18 @@ pub fn error_box(title: &str, text: &str) {
     unsafe { MessageBoxW(std::ptr::null_mut(), text.as_ptr(), title.as_ptr(), MB_OK | MB_ICONERROR) };
 }
 
+/// Connects the output to the console that started the program, if there is one and the output
+/// doesn't already go to a file or to another program. A release build starts without a console.
+pub fn attach_console() {
+    use windows_sys::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole, GetStdHandle, STD_OUTPUT_HANDLE};
+    // SAFETY: simple calls, no pointers.
+    unsafe {
+        if GetStdHandle(STD_OUTPUT_HANDLE).is_null() {
+            AttachConsole(ATTACH_PARENT_PROCESS);
+        }
+    }
+}
+
 pub fn cursor_pos() -> (i32, i32) {
     let mut p = POINT { x: 0, y: 0 };
     // SAFETY: `p` is a valid POINT to write to.
@@ -330,15 +342,38 @@ pub fn foreground_window_title() -> String {
     foreground_window_title_except(0)
 }
 
-/// Title of the foreground window, ignoring `skip` (our own window).
+/// Title of the window in use. When that is `skip` (our own window, because the capture started
+/// from one of its buttons), it's the one that was in use before.
 pub fn foreground_window_title_except(skip: isize) -> String {
-    let fg = unsafe { GetForegroundWindow() };
-    if fg.is_null() || (skip != 0 && fg as isize == skip) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GWL_EXSTYLE, GetShellWindow, GetWindowLongPtrW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    };
+    let fg = unsafe { GetForegroundWindow() } as isize;
+    if fg != 0 && fg != skip {
+        return window_title(fg);
+    }
+    if skip == 0 {
         return String::new();
     }
+    // Front to back, so the last one used comes first. Helper windows (panels, tooltips) and the
+    // desktop don't count.
+    let shell = unsafe { GetShellWindow() } as isize;
+    top_windows(skip)
+        .into_iter()
+        .filter(|(hwnd, _)| {
+            // SAFETY: handle from the system; if the window is gone, it returns 0.
+            let style = unsafe { GetWindowLongPtrW(*hwnd as HWND, GWL_EXSTYLE) } as u32;
+            *hwnd != shell && style & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE) == 0
+        })
+        .map(|(hwnd, _)| window_title(hwnd))
+        .find(|title| !title.is_empty())
+        .unwrap_or_default()
+}
+
+fn window_title(hwnd: isize) -> String {
     let mut buf = [0u16; 256];
     // SAFETY: the buffer has the size given; a null handle just returns 0.
-    let len = unsafe { GetWindowTextW(fg, buf.as_mut_ptr(), buf.len() as i32) };
+    let len = unsafe { GetWindowTextW(hwnd as HWND, buf.as_mut_ptr(), buf.len() as i32) };
     String::from_utf16_lossy(&buf[..len.max(0) as usize])
 }
 
@@ -653,9 +688,14 @@ pub fn ensure_screen_permission() -> bool {
 
 /// Visible top-level windows, from the frontmost to the backmost.
 pub fn visible_windows(skip: isize) -> Vec<PxRect> {
+    top_windows(skip).into_iter().map(|(_, rect)| rect).collect()
+}
+
+/// Handle and rectangle of each window in [`visible_windows`].
+pub(super) fn top_windows(skip: isize) -> Vec<(isize, PxRect)> {
     struct State {
         skip: isize,
-        out: Vec<PxRect>,
+        out: Vec<(isize, PxRect)>,
     }
     unsafe extern "system" fn each(hwnd: HWND, lparam: LPARAM) -> i32 {
         // SAFETY: `lparam` is the pointer to `State` passed below, alive during EnumWindows.
@@ -691,7 +731,7 @@ pub fn visible_windows(skip: isize) -> Vec<PxRect> {
                 return 1;
             }
             if r.right - r.left >= 8 && r.bottom - r.top >= 8 {
-                state.out.push((r.left, r.top, r.right, r.bottom));
+                state.out.push((hwnd as isize, (r.left, r.top, r.right, r.bottom)));
             }
         }
         1
@@ -886,6 +926,35 @@ impl Drop for RegionFrame {
         // SAFETY: it only posts a message; if the thread has already ended, the call fails
         // harmlessly.
         unsafe { PostThreadMessageW(self.thread_id, WM_QUIT, 0, 0) };
+    }
+}
+
+/// The graphics card and the output that show `rect`, as FFmpeg numbers them, and the top left corner
+/// of that monitor. `None` when the area isn't all in one monitor, or the monitor is rotated.
+pub fn desktop_output(rect: PxRect) -> Option<(u32, u32, (i32, i32))> {
+    use windows::Win32::Graphics::Dxgi::Common::{DXGI_MODE_ROTATION_IDENTITY, DXGI_MODE_ROTATION_UNSPECIFIED};
+    use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1};
+    // SAFETY: plain COM calls; the interfaces are released when they go out of scope.
+    unsafe {
+        let factory: IDXGIFactory1 = CreateDXGIFactory1().ok()?;
+        for a in 0.. {
+            let adapter = factory.EnumAdapters1(a).ok()?;
+            for o in 0.. {
+                let Ok(output) = adapter.EnumOutputs(o) else { break };
+                let Ok(desc) = output.GetDesc() else { continue };
+                let m = desc.DesktopCoordinates;
+                if desc.AttachedToDesktop.as_bool()
+                    && [DXGI_MODE_ROTATION_IDENTITY, DXGI_MODE_ROTATION_UNSPECIFIED].contains(&desc.Rotation)
+                    && rect.0 >= m.left
+                    && rect.1 >= m.top
+                    && rect.2 <= m.right
+                    && rect.3 <= m.bottom
+                {
+                    return Some((a, o, (m.left, m.top)));
+                }
+            }
+        }
+        None
     }
 }
 

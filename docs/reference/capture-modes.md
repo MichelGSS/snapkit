@@ -4,7 +4,8 @@ All capture buttons are on the left side of the SnapKit top bar. When the window
 
 | Button | What it captures | Selection | Result opens in |
 |---|---|---|---|
-| **Region** | An area you drag, or the window you select | Live overlay on all monitors | Quick annotation, or the editor if quick annotation is off or a delay is set |
+| **Region** | An area you drag, or the window you select | Live overlay on all monitors | Quick annotation. You can [choose another result](preferences.md#after-choosing-the-region). With a delay, the editor. |
+| **Repeat** | The area of your last region capture, in the same place. Available after the first one. | None | The same as **Region** |
 | **Full screen** | The monitor the pointer is on | None | Editor |
 | **All screens** | Every monitor in one image. Shown only with two or more monitors. | None | Editor |
 | **Scrolling** | A scrolling area, from start to end, scrolled automatically | Window or dragged area | Editor |
@@ -20,6 +21,7 @@ When a mode needs a selection, SnapKit shows a transparent overlay over all moni
 | Element | Description |
 |---|---|
 | Window outline | The window under the pointer, with its size in pixels. Select it to capture the whole window. |
+| Part outline | On Windows, a panel, a button, or another part of the window. Turn the mouse wheel forward for a smaller part and back for a larger one, up to the whole window. |
 | Magnifier | An enlarged view of the pixels around the pointer, for precise edges. |
 | Scrolling arrows | In **Region** mode, over windows larger than about 180 × 140 points: vertical, horizontal, and both-ways scrolling capture. |
 | Size label | The size of the current selection, in pixels. |
@@ -27,13 +29,15 @@ When a mode needs a selection, SnapKit shows a transparent overlay over all moni
 
 ### Adjustable region
 
-In **Scrolling**, **Panoramic**, **Video**, **GIF**, and **Step by step** modes, and in **Region** mode with a delay or with quick annotation off, a dragged area isn't captured immediately:
+In **Scrolling**, **Panoramic**, **Video**, **GIF**, and **Step by step** modes, and in **Region** mode with **Adjust the area first (opens in the editor)** or with a delay, a dragged area isn't captured immediately:
 
 - Drag the middle of the area to move it.
 - Drag one of the eight handles to resize it.
 - Press the arrow keys to move it 1 pixel at a time, or 10 pixels with **Shift**.
 - Confirm with **Enter**, **Ctrl+C**, a double-click inside the area, or **Capture (Enter)**.
 - Select **Redo** to draw the area again, or press **Esc** to cancel.
+
+With **Capture right away (copies immediately)**, there is no adjustment, even with a delay.
 
 ## Options menu
 
