@@ -4,6 +4,8 @@ All notable changes to SnapKit are listed here. The project follows [Semantic Ve
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-28
+
 ### Added
 
 - **Automatic zooms** in the video editor: **Auto zoom** gets closer where you clicked and follows the pointer. Zooms can also be added, moved, and resized by hand above the filmstrip.
@@ -149,7 +151,8 @@ First public release.
 - Nine color themes, a configurable global shortcut, tray icon and start with Windows.
 - Windows no longer flash on the screen when a capture starts or ends.
 
-[Unreleased]: https://github.com/MichelGSS/snapkit/compare/v0.8.1...HEAD
+[Unreleased]: https://github.com/MichelGSS/snapkit/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/MichelGSS/snapkit/releases/tag/v0.9.0
 [0.8.1]: https://github.com/MichelGSS/snapkit/releases/tag/v0.8.1
 [0.8.0]: https://github.com/MichelGSS/snapkit/releases/tag/v0.8.0
 [0.7.0]: https://github.com/MichelGSS/snapkit/releases/tag/v0.7.0

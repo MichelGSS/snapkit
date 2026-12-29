@@ -1,7 +1,7 @@
 import { createGetUrl } from 'fumadocs-core/source';
 
 export const appName = 'SnapKit';
-export const appVersion = '0.8.1';
+export const appVersion = '0.9.0';
 export const siteUrl = 'https://docs.snapkitapp.xyz';
 export const docsRoute = '/docs';
 export const docsImageRoute = '/og/docs';
