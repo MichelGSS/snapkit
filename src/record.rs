@@ -2114,7 +2114,9 @@ Input #0, mov,mp4, from 'silent.mp4':
         assert!(a.contains("-thread_queue_size 1024 -f avfoundation -capture_cursor 1 -capture_mouse_clicks 0"), "{a}");
         assert!(a.contains("-pixel_format uyvy422 -framerate 30 -i Capture screen 1:none"), "{a}");
         assert!(
-            a.contains("-vf crop=trunc(iw*400/1920/2)*2:trunc(ih*300/1080/2)*2:trunc(iw*50/1920):trunc(ih*100/1080)"),
+            a.contains(&format!(
+                "-vf {START_CLOCK},crop=trunc(iw*400/1920/2)*2:trunc(ih*300/1080/2)*2:trunc(iw*50/1920):trunc(ih*100/1080)"
+            )),
             "{a}"
         );
         assert!(a.contains("-c:v h264_videotoolbox -realtime 1 -allow_sw 1 -b:v 1000k -pix_fmt yuv420p"), "{a}");
